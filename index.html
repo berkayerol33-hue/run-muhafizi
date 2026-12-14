@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rün Muhafızı</title>
+<meta name="claude:search" content="Rün Muhafızı, Meta Quest 3 tarayıcısında oynanan özgün bir fantastik VR dalga savunma oyunu. Oyuncu gece vakti taş bir arenada durur, bir elindeki rünlü kılıcı savurarak gölge yaratıklarını keser, öbür eliyle ateş topu atar ve büyülü kalkanla saldırıları karşılar. WebXR ile sanal gerçeklikte, VR yoksa fare ve klavyeyle oynanır.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;800&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#120d29;--ink:#efe9ff;--soft:#b9addb;--acc:#ff9a3c;--rune:#5fe6ff}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow:hidden}
+#stage canvas{display:block;width:100vw;height:100vh;touch-action:none}
+#menu{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:16px;background:radial-gradient(120% 90% at 50% 20%,rgba(60,40,120,.55),rgba(10,6,24,.92));overflow:auto}
+#menu.hide{display:none}
+.card{width:min(680px,100%);text-align:center}
+h1{font:800 clamp(34px,7vw,56px)/1.05 Cinzel,Georgia,serif;margin:0 0 6px;letter-spacing:.02em;color:#fff3dd;text-shadow:0 0 24px rgba(255,154,60,.55)}
+.tag{color:var(--soft);margin:0 0 22px;font-size:17px}
+.btns{display:flex;flex-wrap:wrap;gap:12px;justify-content:center;margin:8px 0 14px}
+button,.btn{font:600 18px Inter,sans-serif;min-height:52px;padding:12px 26px;border-radius:12px;border:2px solid transparent;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center}
+#vr{background:var(--acc);color:#2a1300}
+#vr:disabled{background:#5b4a70;color:#cfc4e6;cursor:not-allowed}
+#flat{background:transparent;color:var(--ink);border-color:#7a68b0}
+.btn{background:#2b2156;color:var(--rune);border-color:var(--rune);font-size:16px;min-height:44px}
+button:focus-visible,.btn:focus-visible{outline:3px solid var(--rune);outline-offset:3px}
+#xrinfo{min-height:24px;color:var(--rune);font-size:15px;margin:0 0 6px}
+#xrinfo.bad{color:#ffb38a}
+.opts{color:var(--soft);font-size:15px;margin:6px 0 18px}
+.opts label{cursor:pointer;display:inline-flex;gap:8px;align-items:center;min-height:44px}
+.opts input{width:20px;height:20px;accent-color:var(--acc)}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:14px;text-align:left;margin-top:6px}
+.cols div{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);border-radius:12px;padding:14px 16px}
+.cols h2{font:600 17px Cinzel,Georgia,serif;margin:0 0 6px;color:#fff3dd}
+.cols ul{margin:0;padding-left:18px;color:var(--soft);font-size:15px}
+#best{color:var(--acc);font-weight:600;min-height:22px}
+#hud{position:fixed;left:12px;top:12px;font:600 15px Inter,sans-serif;background:rgba(10,6,24,.55);border-radius:10px;padding:8px 12px;pointer-events:none;display:none;line-height:1.6}
+#hud .bar{width:160px;height:8px;border-radius:4px;background:#3a2f55;overflow:hidden}
+#hud .bar i{display:block;height:100%}
+.warn{position:fixed;top:0;bottom:0;left:0;width:70px;display:flex;align-items:center;justify-content:center;font:800 64px Cinzel,serif;color:#ff6a5a;background:linear-gradient(90deg,rgba(255,40,40,.35),transparent);opacity:0;pointer-events:none;transition:opacity .15s}
+#warnR{background:linear-gradient(270deg,rgba(255,40,40,.35),transparent)}
+#hint{position:fixed;left:50%;bottom:12px;transform:translateX(-50%);font-size:13px;color:var(--soft);background:rgba(10,6,24,.55);padding:6px 12px;border-radius:8px;display:none;pointer-events:none;text-align:center;width:max-content;max-width:94vw}
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div id="hud"></div>
+<div id="warnL" class="warn">‹</div><div id="warnR" class="warn" style="right:0;left:auto">›</div>
+<div id="hint">Fareyle kılıcı hızlı savur · Sol tık / Boşluk: ateş topu · Sağ tık basılı: kalkan · A/D veya fare kenarda: dön · W/S: yürü · Esc: menü</div>
+<div id="menu">
+  <div class="card">
+    <h1>Rün Muhafızı</h1>
+    <p class="tag">Gece çöktü, gölgeler arenaya doğru geliyor. Kılıcını savur, ateş topunu at, kalkanını kaldır.</p>
+    <p id="xrinfo">VR desteği kontrol ediliyor…</p>
+    <div class="btns">
+      <button id="vr" disabled>VR'a Gir</button>
+      <button id="flat">Tarayıcıda Oyna</button>
+      <a id="newtab" class="btn" href="#" target="_blank" rel="noopener" hidden>Yeni sekmede aç</a>
+    </div>
+    <div class="opts"><label><input type="checkbox" id="lefty"> Solak modu (kılıç sol elde)</label></div>
+    <p id="best"></p>
+    <div class="cols">
+      <div><h2>Quest 3 kumandaları</h2><ul>
+        <li>Kılıç elinde: kumandayı savur, ne kadar hızlı o kadar güçlü</li>
+        <li>Öbür el tetik: ateş topu (mana harcar)</li>
+        <li>Öbür el yan tuş (grip): büyülü kalkan</li>
+        <li>Sol çubuk: yürü · Sağ çubuk: 30° dön</li>
+        <li>Başlamak için önündeki rün taşına kılıçla vur</li>
+      </ul></div>
+      <div><h2>El takibi ve düşmanlar</h2><ul>
+        <li>Kumandasız: kılıç elinde parmaklarından ışık kılıcı çıkar, öbür elde başparmak ile işaret parmağını birleştir: ateş topu</li>
+        <li>Gölge: yaklaşıp kollarını kaldırır, o anda vurursan saldırısı bozulur</li>
+        <li>Ruh: uçarak yüzüne dalar, havada kes</li>
+        <li>Büyücü: uzaktan küre atar, küreyi kılıçla parçala</li>
+        <li>Her 5. dalgada Taş Dev gelir</li>
+      </ul></div>
+    </div>
+  </div>
+</div>
+<script type="module" src="game.js"></script>
+</body>
+</html>
