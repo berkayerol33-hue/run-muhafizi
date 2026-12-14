@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kristal Nabız</title>
+<meta name="claude:search" content="Kristal Nabız, Meta Quest 3 tarayıcısında oynanan özgün bir VR ritim ve kesme oyunu. Oyuncu gece denizinin üstünde, kuzey ışıkları altında duran bir platformda iki ışık kılıcıyla müziğin ritmine göre gelen amber ve camgöbeği kristalleri ok yönünde keser, diken kürelerinden ve ışık perdelerinden kaçar. Dört özgün elektronik şarkı ve üç zorluk vardır; VR yoksa fareyle oynanır.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#07061a;--ink:#f4f0ff;--soft:#b9addb;--amb:#ffa03a;--cyan:#33d4ff;--vio:#8f7bff}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow:hidden}
+#stage canvas{display:block;width:100vw;height:100vh;touch-action:none}
+.hide{display:none!important}
+.ov{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:16px;overflow:auto;background:linear-gradient(180deg,rgba(7,6,26,.25),rgba(7,6,26,.88) 70%)}
+.card{width:min(940px,100%);margin:auto}
+h1{font:700 clamp(36px,7vw,60px)/1.02 "Chakra Petch",system-ui,sans-serif;margin:0;color:#fff3e4;text-shadow:0 0 28px rgba(255,160,58,.55)}
+.tag{color:var(--soft);font-size:17px;margin:8px 0 22px}
+.grid{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:18px}
+@media(max-width:760px){.grid{grid-template-columns:minmax(0,1fr)}}
+.song{display:flex;align-items:center;gap:14px;width:100%;text-align:left;min-height:68px;padding:12px 16px;margin:0 0 10px;border-radius:14px;border:2px solid rgba(255,255,255,.12);background:rgba(255,255,255,.05);color:var(--ink);font:inherit;cursor:pointer}
+.song:hover{background:rgba(143,123,255,.18)}
+.song.on{border-color:#e6dcff;background:rgba(143,123,255,.35)}
+.sw{width:18px;height:40px;border-radius:4px;background:linear-gradient(90deg,var(--a) 50%,var(--b) 50%);flex:none}
+.st{flex:1;display:flex;flex-direction:column}
+.st b{font:700 20px "Chakra Petch",sans-serif}
+.st small{color:var(--soft);font-size:14px}
+.sb{color:#ffd75e;font:700 15px "Chakra Petch",sans-serif;white-space:nowrap}
+.side{display:flex;flex-direction:column;gap:12px}
+.lbl{color:var(--soft);font-size:14px;margin:0}
+.diff{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.diff button{min-height:48px;border-radius:12px;border:2px solid rgba(255,255,255,.15);background:rgba(255,255,255,.06);color:var(--ink);font:700 17px "Chakra Petch",sans-serif;cursor:pointer}
+.diff button.on{background:var(--vio);border-color:#e6dcff;color:#fff}
+.chk{display:flex;gap:10px;align-items:center;min-height:44px;color:var(--soft);cursor:pointer}
+.chk input{width:20px;height:20px;accent-color:var(--amb)}
+.big{min-height:56px;border-radius:14px;border:0;font:700 20px "Chakra Petch",sans-serif;cursor:pointer;padding:0 20px}
+#vr{background:var(--amb);color:#2a1300}
+#vr:disabled{background:#3b3360;color:#a89fcc;cursor:not-allowed}
+#play,.sec{background:transparent;color:var(--ink);border:2px solid var(--vio)}
+button:focus-visible,a:focus-visible{outline:3px solid var(--cyan);outline-offset:3px}
+#xrinfo{min-height:22px;font-size:14px;margin:0;color:var(--cyan)}
+#xrinfo.bad{color:#ffb38a}
+#newtab{color:var(--cyan);font-weight:600}
+.how{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr));gap:12px;margin-top:20px}
+.how div{background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);border-radius:14px;padding:12px 16px}
+.how h2{font:700 17px "Chakra Petch",sans-serif;margin:0 0 4px}
+.how ul{margin:0;padding-left:18px;color:var(--soft);font-size:14.5px}
+.how .a{color:var(--amb)} .how .c{color:var(--cyan)}
+#hud{position:fixed;inset:0;pointer-events:none;font-family:"Chakra Petch",sans-serif}
+.hl,.hr{position:absolute;top:14px;padding:10px 16px;border-radius:14px;background:rgba(7,6,26,.55)}
+.hl{left:14px;text-align:left}.hr{right:14px;text-align:right;min-width:200px}
+.hv{font-size:34px;font-weight:700;line-height:1}
+.hs{color:var(--soft);font-size:13px}
+.bar{height:8px;border-radius:4px;background:rgba(255,255,255,.14);margin-top:6px;overflow:hidden}
+.bar i{display:block;height:100%;background:#7dff9a;width:50%}
+.bar i.low{background:#ff5a6e}
+#hRez{background:#b06cff}#hProg{background:var(--cyan)}
+.hb{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);color:var(--soft);font:500 13px Inter,sans-serif;background:rgba(7,6,26,.55);padding:6px 12px;border-radius:10px;text-align:center;max-width:94vw}
+.res{text-align:center;width:min(520px,100%)}
+#rRank{font:700 140px/1 "Chakra Petch",sans-serif;color:#ffd75e;text-shadow:0 0 30px rgba(255,215,94,.5);margin:6px 0}
+#rRank.fail{color:#ff5a6e}
+#rScore{font:700 52px/1 "Chakra Petch",sans-serif}
+#rBadge{color:var(--cyan);font:700 24px "Chakra Petch",sans-serif;min-height:30px;margin:8px 0}
+.row{display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin-top:12px}
+#loading{background:rgba(7,6,26,.7);font:700 22px "Chakra Petch",sans-serif}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+<script type="importmap">{"imports":{"three":"./three.module.js"}}</script>
+</head>
+<body>
+<div id="stage"></div>
+
+<div id="menu" class="ov">
+  <div class="card">
+    <h1>Kristal Nabız</h1>
+    <p class="tag">Gece denizinin üstünde, ritme kapıl: gelen kristalleri iki ışık kılıcıyla ok yönünde kes.</p>
+    <div class="grid">
+      <div>
+        <p class="lbl">Şarkı</p>
+        <div id="songs"></div>
+      </div>
+      <div class="side">
+        <p class="lbl">Zorluk</p>
+        <div class="diff"><button type="button">Kolay</button><button type="button">Normal</button><button type="button">Zor</button></div>
+        <label class="chk"><input type="checkbox" id="nofail"> Elenme kapalı (enerji bitse de devam)</label>
+        <button id="vr" class="big" disabled>VR'a gir</button>
+        <button id="play" class="big">Tarayıcıda dene (fare)</button>
+        <p id="xrinfo">VR kontrol ediliyor…</p>
+        <a id="newtab" href="#" target="_blank" rel="noopener" hidden>Yeni sekmede aç</a>
+      </div>
+    </div>
+    <div class="how">
+      <div><h2>Nasıl oynanır</h2><ul>
+        <li><span class="a">Amber</span> kristaller sol, <span class="c">camgöbeği</span> kristaller sağ kılıçla</li>
+        <li>Oklu kristali ok yönünde, noktalıyı istediğin yönde kes</li>
+        <li>Hızlı, merkezden ve tam yönde kesiş daha çok puan</li>
+        <li>Diken kürelerine dokunma, ışık perdelerinden başını çek</li>
+      </ul></div>
+      <div><h2>Rezonans ve kontroller</h2><ul>
+        <li>İyi kesişler mor çubuğu doldurur; dolunca kılıçları çarpıştır ya da iki tetiğe birlikte bas: 8 saniye puanlar iki katı</li>
+        <li>B / Y tuşu: duraklat · Menüde tetikle seç</li>
+        <li>El takibinde kılıç parmaklarının yönünde çıkar</li>
+        <li>Tarayıcıda: fareyle savur, A/D ile eğil, Boşluk rezonans, Esc duraklat</li>
+      </ul></div>
+    </div>
+  </div>
+</div>
+
+<div id="hud" class="hide">
+  <div class="hl"><div class="hv" id="hScore">0</div><div class="hs"><span id="hCombo">0</span> kombo · <b id="hMult">x1</b></div>
+    <div class="bar"><i id="hRez" style="width:0"></i></div><div class="hs" id="hRezTxt">Rezonans</div></div>
+  <div class="hr"><div class="hs">Enerji</div><div class="bar"><i id="hEnergy"></i></div><div class="bar"><i id="hProg" style="width:0"></i></div></div>
+  <div class="hb">Fareyle savur · tarayıcıda tek kılıç her rengi keser · A/D eğil · Esc duraklat</div>
+</div>
+
+<div id="results" class="ov hide"><div class="res">
+  <p class="lbl" id="rTitle"></p>
+  <div id="rRank">S</div>
+  <div id="rScore">0</div>
+  <p id="rLine" class="lbl"></p>
+  <div id="rBadge"></div>
+  <div class="row"><button id="again" class="big" style="background:var(--amb);color:#2a1300">Tekrar</button><button id="tomenu" class="big sec">Şarkılar</button></div>
+</div></div>
+
+<div id="pause" class="ov hide"><div class="res">
+  <h1>Duraklatıldı</h1>
+  <div class="row"><button id="presume" class="big" style="background:var(--amb);color:#2a1300">Devam et</button><button id="prestart" class="big sec">Baştan</button><button id="pquit" class="big sec">Şarkılar</button></div>
+</div></div>
+
+<div id="loading" class="ov hide">Şarkı hazırlanıyor…</div>
+
+<script type="module" src="game.js"></script>
+</body>
+</html>

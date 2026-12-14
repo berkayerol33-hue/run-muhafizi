@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Spin Salonu · VR Masa Tenisi</title>
+<meta name="claude:search" content="Spin Salonu, Meta Quest 3 tarayıcısında oynanan özgün bir VR masa tenisi oyunu. Gerçek boyutlu masa, falsolu top fiziği, raketi kumandayla birebir sallama, TOPAÇ adlı robot rakibe karşı dört zorlukta maç, servis antrenmanı ve top makinesi. VR yoksa fareyle oynanır.">
+<style>
+:root{color-scheme:dark;--bg:#0b1220;--ink:#eef3fb;--soft:#a9b6cc;--acc:#ff6a3d;--blue:#3d8bff;--line:rgba(255,255,255,.12)}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden}
+#stage canvas{display:block;width:100vw;height:100vh;touch-action:none}
+#menu{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:16px;background:linear-gradient(180deg,rgba(8,14,28,.35),rgba(8,14,28,.88) 60%);overflow:auto}
+#menu.hide{display:none}
+.card{width:min(760px,100%);background:rgba(14,22,40,.78);backdrop-filter:blur(10px);border:1px solid var(--line);border-radius:20px;padding:26px 26px 18px;box-shadow:0 30px 80px rgba(0,0,0,.45)}
+.brand{display:flex;align-items:center;gap:14px;margin-bottom:4px}
+.logo{width:52px;height:52px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff,#ffe9c9 35%,#ff9a4d 70%,#c84a1c);box-shadow:0 0 0 3px rgba(255,255,255,.08)}
+h1{font:800 clamp(30px,6vw,46px)/1.05 system-ui,sans-serif;margin:0;letter-spacing:-.01em}
+h1 span{color:var(--acc)}
+.tag{color:var(--soft);margin:6px 0 18px;font-size:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:12px;margin-bottom:14px}
+fieldset{border:1px solid var(--line);border-radius:12px;padding:10px 12px 12px;margin:0}
+legend{color:var(--soft);font-size:13px;padding:0 6px;text-transform:uppercase;letter-spacing:.06em}
+.seg{display:flex;flex-wrap:wrap;gap:6px}
+.seg label{flex:1 1 auto;cursor:pointer}
+.seg input{position:absolute;opacity:0;pointer-events:none}
+.seg span{display:flex;align-items:center;justify-content:center;min-height:44px;padding:6px 10px;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,.04);font-size:15px;text-align:center}
+.seg input:checked+span{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:600}
+.seg input:focus-visible+span{outline:3px solid #9cc4ff;outline-offset:2px}
+.row{display:flex;align-items:center;gap:10px;min-height:44px;font-size:15px;color:var(--soft)}
+.row input[type=range]{flex:1;accent-color:var(--blue)}
+.row input[type=checkbox]{width:20px;height:20px;accent-color:var(--blue)}
+.btns{display:flex;flex-wrap:wrap;gap:12px;margin:6px 0 10px}
+button{font:700 18px system-ui,sans-serif;min-height:54px;padding:12px 26px;border-radius:14px;border:2px solid transparent;cursor:pointer}
+#vr{background:var(--acc);color:#fff}
+#vr:disabled{background:#3a4560;color:#aab4c8;cursor:not-allowed}
+#flat{background:transparent;color:var(--ink);border-color:#4b5b7d}
+button:focus-visible{outline:3px solid #9cc4ff;outline-offset:3px}
+#xrinfo{min-height:24px;color:#8fd0ff;font-size:15px;margin:0 0 8px}
+#xrinfo.bad{color:#ffb38a}
+#newtab{color:#8fd0ff}
+details{border-top:1px solid var(--line);padding-top:10px;margin-top:6px;color:var(--soft);font-size:15px}
+summary{cursor:pointer;color:var(--ink);font-weight:600;min-height:32px}
+details ul{margin:6px 0;padding-left:20px}
+#best{color:#ffd28a;font-weight:600;min-height:22px;font-size:15px}
+#hud{position:fixed;left:50%;top:12px;transform:translateX(-50%);background:rgba(10,16,30,.72);border:1px solid var(--line);border-radius:12px;padding:6px 16px;font-size:15px;pointer-events:none;display:none;text-align:center}
+#hud.show{display:block}
+#help{position:fixed;left:12px;bottom:12px;background:rgba(10,16,30,.72);border:1px solid var(--line);border-radius:10px;padding:8px 12px;font-size:14px;color:var(--soft);display:none;max-width:min(420px,90vw)}
+#help.show{display:block}
+#back{position:fixed;right:12px;top:12px;min-height:44px;padding:8px 16px;font-size:15px;background:rgba(10,16,30,.72);color:var(--ink);border:1px solid var(--line);display:none}
+#back.show{display:block}
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div id="hud"></div>
+<div id="help">Fareyi oynat: raket. Topa vururken fareyi yukarı çekersen üstten fırça (topspin), aşağı çekersen kesme. Servis: tıkla ya da Boşluk. Menü: Esc.</div>
+<button id="back" type="button">Menü</button>
+<div id="menu">
+  <div class="card">
+    <div class="brand"><div class="logo" aria-hidden="true"></div><h1>Spin <span>Salonu</span></h1></div>
+    <p class="tag">Gerçek boyutlu masa, falsolu top fiziği ve raketi birebir hissettiren VR masa tenisi. Rakibin robot TOPAÇ.</p>
+    <div class="grid">
+      <fieldset><legend>Mod</legend><div class="seg" id="modeSeg">
+        <label><input type="radio" name="mode" value="match" checked><span>Maç</span></label>
+        <label><input type="radio" name="mode" value="serve"><span>Servis antrenmanı</span></label>
+        <label><input type="radio" name="mode" value="drill"><span>Top makinesi</span></label>
+      </div></fieldset>
+      <fieldset><legend>Zorluk</legend><div class="seg" id="lvlSeg">
+        <label><input type="radio" name="lvl" value="0"><span>Çaylak</span></label>
+        <label><input type="radio" name="lvl" value="1" checked><span>Kulüp</span></label>
+        <label><input type="radio" name="lvl" value="2"><span>Usta</span></label>
+        <label><input type="radio" name="lvl" value="3"><span>Şampiyon</span></label>
+      </div></fieldset>
+      <fieldset><legend>Maç uzunluğu</legend><div class="seg" id="lenSeg">
+        <label><input type="radio" name="len" value="1"><span>1 oyun</span></label>
+        <label><input type="radio" name="len" value="3" checked><span>3 oyun</span></label>
+        <label><input type="radio" name="len" value="5"><span>5 oyun</span></label>
+      </div></fieldset>
+      <fieldset><legend>Raket</legend>
+        <div class="row"><label for="angle">Açı</label><input type="range" id="angle" min="-30" max="30" step="5" value="0"><output id="angleOut">0°</output></div>
+        <div class="row"><input type="checkbox" id="lefty"><label for="lefty">Solak (raket sol elde)</label></div>
+      </fieldset>
+    </div>
+    <p id="xrinfo">VR durumu denetleniyor…</p>
+    <div class="btns">
+      <button id="vr" type="button" disabled>VR'a Gir</button>
+      <button id="flat" type="button">Tarayıcıda Oyna</button>
+      <a id="newtab" href="#" target="_blank" rel="noopener" hidden>Yeni sekmede aç</a>
+    </div>
+    <p id="best"></p>
+    <details>
+      <summary>Nasıl oynanır</summary>
+      <ul>
+        <li>Masa gerçek boyda ve gerçek yükseklikte (76 cm). Odada önünde yaklaşık 2 metre boş alan olsun.</li>
+        <li>Raketi tutan elinle normal masa tenisi gibi vur. Raketin hızı ve açısı topun hızını ve falsosunu belirler.</li>
+        <li>Servis: boştaki elinin tetiğini basılı tutunca top avucuna gelir. Tetiği bırakırken elini yukarı kaldır, top havaya çıksın, sonra vur. A ya da X tuşu topu otomatik atar.</li>
+        <li>Servis önce kendi yarı sahana, sonra rakibin yarısına sekmeli. File değip doğru düşerse servis tekrarlanır.</li>
+        <li>Oyun 11'de biter, 10-10'dan sonra 2 fark gerekir. Servis her 2 sayıda bir el değiştirir.</li>
+        <li>Menü: B ya da Y tuşu. Sol çubuk: masaya göre konumunu kaydır. Sağ çubuk tık: masayı önüne hizala.</li>
+      </ul>
+    </details>
+  </div>
+</div>
+<script type="module" src="game.js"></script>
+</body>
+</html>

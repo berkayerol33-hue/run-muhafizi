@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Çelik Eldiven • VR Boks</title>
+<meta name="claude:search" content="Meta Quest 3 için WebXR boks ve fitness oyunu. Eski bir tersane salonundaki ringde üç farklı rakiple raunt raunt maç yapılır ya da antrenörün tuttuğu penslere sayılara göre yumruk atılır. Gerçekçi ışıklı 3B ring, seyirci ve tahmini kalori sayacı vardır; VR dışında fare ve klavyeyle de denenebilir.">
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #0b0c0f; color: #f1ebe0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; overflow: hidden; }
+  #stage { position: fixed; inset: 0; }
+  #stage canvas { display: block; width: 100%; height: 100%; }
+  #menu { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 16px; overflow: auto;
+    background: radial-gradient(ellipse at 50% 30%, rgba(196,88,31,0.18), rgba(8,9,12,0.86) 60%), rgba(8,9,12,0.55); transition: opacity .4s; }
+  #menu.hide { opacity: 0; pointer-events: none; }
+  .card { width: min(720px, 100%); background: rgba(16,17,22,0.92); border: 1px solid rgba(196,88,31,0.55); border-radius: 18px; padding: 26px 28px 20px;
+    box-shadow: 0 30px 80px rgba(0,0,0,0.6); max-height: calc(100vh - 32px); overflow: auto; }
+  h1 { margin: 0; font-size: clamp(34px, 6vw, 54px); letter-spacing: 0.06em; font-weight: 900; color: #fff3de; }
+  h1 span { color: #e06a2a; }
+  .tag { margin: 4px 0 16px; color: #c9c1b2; font-size: 15px; }
+  .safety { background: rgba(196,88,31,0.14); border-left: 4px solid #e06a2a; padding: 10px 12px; border-radius: 8px; font-size: 14px; line-height: 1.45; margin-bottom: 16px; }
+  fieldset { border: 0; margin: 0 0 12px; padding: 0; }
+  legend { font-size: 12px; text-transform: uppercase; letter-spacing: .12em; color: #a99f8e; margin-bottom: 6px; }
+  .seg { display: flex; flex-wrap: wrap; gap: 8px; }
+  .seg label { flex: 1 1 150px; cursor: pointer; }
+  .seg input { position: absolute; opacity: 0; }
+  .seg span { display: block; padding: 10px 12px; border-radius: 10px; background: #1f2229; border: 1px solid #2e323b; font-size: 14px; line-height: 1.3; }
+  .seg span b { display: block; font-size: 15px; color: #fff; }
+  .seg span small { color: #a99f8e; }
+  .seg input:checked + span { border-color: #e06a2a; background: #2b1d14; }
+  .seg input:focus-visible + span { outline: 2px solid #ffb36b; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; margin: 4px 0 14px; font-size: 14px; }
+  select, input[type=number] { background: #1f2229; color: #f1ebe0; border: 1px solid #2e323b; border-radius: 8px; padding: 6px 8px; font-size: 14px; }
+  input[type=number] { width: 72px; }
+  .btns { display: flex; gap: 12px; flex-wrap: wrap; margin: 6px 0 10px; }
+  button { font: inherit; font-weight: 800; border: 0; border-radius: 12px; padding: 14px 22px; cursor: pointer; font-size: 17px; }
+  #vr { background: #e06a2a; color: #1b0c03; flex: 2 1 220px; }
+  #vr:disabled { background: #4a3a30; color: #9a8a7e; cursor: not-allowed; }
+  #flat { background: #2a2e37; color: #f1ebe0; flex: 1 1 160px; }
+  #xrinfo { font-size: 13px; color: #9fd9a8; min-height: 18px; }
+  #xrinfo.bad { color: #ffb08a; }
+  #newtab { color: #ffb36b; font-size: 13px; }
+  details { margin-top: 10px; font-size: 13px; color: #c9c1b2; line-height: 1.5; }
+  summary { cursor: pointer; color: #f1ebe0; font-weight: 700; }
+  #stats { margin-top: 8px; font-size: 13px; color: #ffd38a; min-height: 16px; }
+  #deskhelp { position: fixed; left: 12px; bottom: 12px; background: rgba(10,11,14,0.75); padding: 8px 12px; border-radius: 10px; font-size: 12px; line-height: 1.5; color: #d9d2c4; pointer-events: none; }
+  kbd { background: #2a2e37; border-radius: 4px; padding: 0 5px; font-family: inherit; }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+
+<div id="menu">
+  <div class="card">
+    <h1>ÇELİK <span>ELDİVEN</span></h1>
+    <p class="tag">Tersane Boks Kulübü'nde gerçek bir maç ya da ter atan bir pens antrenmanı. Meta Quest 3 için.</p>
+    <div class="safety"><b>Güvenlik:</b> Etrafında en az 2 × 2 m boş alan olsun, sınırını (Guardian) kur, kumanda bilek kayışlarını tak. Duvara, eşyaya ve başkalarına dikkat et. Başın dönerse ya da yorulursan hemen dur. Kalori sayısı tahminidir.</div>
+
+    <fieldset>
+      <legend>Mod</legend>
+      <div class="seg">
+        <label><input type="radio" name="mod" value="mac"><span><b>Maç</b><small>Rakibinle raunt raunt dövüş, blokla, kafa kaçır, nakavt et.</small></span></label>
+        <label><input type="radio" name="mod" value="pens"><span><b>Pens antrenmanı</b><small>Nihat Hoca sayıları söyler, pensleri vurursun, kroşelerde eğilirsin.</small></span></label>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend id="rakipbaslik">Rakip</legend>
+      <div class="seg">
+        <label><input type="radio" name="rakip" value="0"><span><b>Emre "Çaylak" Kaplan</b><small>Kolay • yumruk öncesi eldiveni parlar</small></span></label>
+        <label><input type="radio" name="rakip" value="1"><span><b>Selim "Rüzgâr" Akın</b><small>Orta • hızlı, iyi kafa kaçırır</small></span></label>
+        <label><input type="radio" name="rakip" value="2"><span><b>Bora "Kaya" Demir</b><small>Zor • ağır yumruk, uzun seriler</small></span></label>
+      </div>
+    </fieldset>
+
+    <div class="row">
+      <label>Raunt <select id="raunt"><option value="1">1</option><option value="3">3</option><option value="5">5</option></select></label>
+      <label>Süre <select id="sure"><option value="60">1 dk</option><option value="120">2 dk</option><option value="180">3 dk</option></select></label>
+      <label>Kilo <input id="kilo" type="number" min="35" max="200" step="1"> kg</label>
+      <label><input id="solak" type="checkbox"> Solak duruş</label>
+      <label><input id="perf" type="checkbox"> Performans modu</label>
+      <label><input id="ses" type="checkbox"> Ses</label>
+    </div>
+
+    <div class="btns">
+      <button id="vr" disabled>VR'da Oyna</button>
+      <button id="flat">Ekranda dene</button>
+    </div>
+    <div id="xrinfo">VR desteği kontrol ediliyor…</div>
+    <a id="newtab" href="#" target="_blank" rel="noopener" hidden>Yeni sekmede aç</a>
+
+    <details>
+      <summary>Nasıl oynanır?</summary>
+      <p><b>VR'da:</b> Kumandalar eldivenin olur. Gerçekten yumruk at: hız ve doğrultu hasarı belirler, yavaş dokunuş sayılmaz. Gardını yüzünün önünde tut, gelen yumruğu eldivenle karşıla. Başını yana ya da aşağı alarak kafa kaçır. Yere düşersen tetiklere hızlı hızlı basarak kalk. B ya da Y ile duraklat. Menüde düğmeye yumruk atabilir ya da tetikle seçebilirsin.</p>
+      <p><b>Ekranda:</b> Fare ile nişan al. Sol tık direkt, sağ tık kros. <kbd>Q</kbd>/<kbd>E</kbd> kroşe, <kbd>Z</kbd>/<kbd>C</kbd> aparkat, <kbd>1</kbd>–<kbd>6</kbd> sayılar. <kbd>Boşluk</kbd> gard, <kbd>A</kbd>/<kbd>D</kbd> yana kaç, <kbd>S</kbd> eğil, <kbd>R</kbd> ayağa kalk, <kbd>Esc</kbd> duraklat.</p>
+      <p><b>Pens sayıları:</b> 1 direkt, 2 kros, 3 sol kroşe, 4 sağ kroşe, 5 sol aparkat, 6 sağ aparkat, EĞİL. Mavi pens sol el, turuncu pens sağ el.</p>
+    </details>
+    <div id="stats"></div>
+  </div>
+</div>
+
+<div id="deskhelp" hidden>Sol tık direkt • sağ tık kros • Q/E kroşe • Z/C aparkat • Boşluk gard • A/D yana kaç • S eğil • Esc duraklat</div>
+
+<script type="module" src="./oyun.js"></script>
+</body>
+</html>

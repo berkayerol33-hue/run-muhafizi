@@ -9,3 +9,6 @@ Meta Quest 3 tarayıcısında oynanan özgün bir fantastik VR dalga savunma oyu
 - Kumanda yoksa el takibiyle de oynanır. Bilgisayarda fare ve klavyeyle oynanır.
 
 three.js (MIT lisansı) kullanır.
+
+## Diğer oyunlar
+Tüm oyunların menüsü: `/oyunlar/` (Spin Salonu, Çelik Eldiven, Zeytin Koyu Mini Golf, Kristal Nabız ve Rün Muhafızı).
