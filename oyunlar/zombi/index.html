@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Son Mevzi • VR Zombi</title>
+<meta name="claude:search" content="Meta Quest 3 için WebXR zombi dalga oyunu. Sisli bir gece, yol kenarındaki terk edilmiş benzin istasyonunda kum torbası mevzisini ve tahta barikatları tutarak round round gelen zombilere karşı hayatta kalınır. Puanla silah alınır ve yükseltilir, şarjör elle değiştirilir. VR dışında fare ve klavyeyle de denenebilir.">
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #05070a; color: #efe6d6; font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; overflow: hidden; }
+  #stage { position: fixed; inset: 0; }
+  #stage canvas { display: block; width: 100%; height: 100%; }
+  #menu { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 16px; overflow: auto; z-index: 10;
+    background: radial-gradient(ellipse at 50% 35%, rgba(150,20,10,0.22), rgba(4,5,8,0.88) 62%), rgba(4,5,8,0.5); transition: opacity .4s; }
+  #menu.hide { opacity: 0; pointer-events: none; }
+  .card { width: min(700px, 100%); background: rgba(12,13,16,0.93); border: 1px solid rgba(170,40,24,0.6); border-radius: 18px; padding: 26px 28px 20px;
+    box-shadow: 0 30px 80px rgba(0,0,0,0.65); max-height: calc(100vh - 32px); overflow: auto; }
+  h1 { margin: 0; font-family: Georgia, "Times New Roman", serif; font-size: clamp(38px, 7vw, 60px); letter-spacing: 0.08em; font-weight: 900; color: #f2e8d4; }
+  h1 span { color: #c8261a; }
+  .tag { margin: 4px 0 16px; color: #c2b8a6; font-size: 15px; line-height: 1.45; }
+  .safety { background: rgba(170,40,24,0.13); border-left: 4px solid #c8261a; padding: 10px 12px; border-radius: 8px; font-size: 14px; line-height: 1.45; margin-bottom: 16px; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; margin: 4px 0 14px; font-size: 14px; }
+  .row label { cursor: pointer; }
+  .btns { display: flex; gap: 12px; flex-wrap: wrap; margin: 6px 0 10px; }
+  button { font: inherit; font-weight: 800; border: 0; border-radius: 12px; padding: 14px 22px; cursor: pointer; font-size: 17px; }
+  #vr { background: #c8261a; color: #fff2e6; flex: 2 1 220px; }
+  #vr:disabled { background: #3e2522; color: #9a8580; cursor: not-allowed; }
+  #flat { background: #262a32; color: #efe6d6; flex: 1 1 160px; }
+  #xrinfo { font-size: 13px; color: #9fd9a8; min-height: 18px; }
+  #xrinfo.bad { color: #ffb08a; }
+  #newtab { color: #ff9a6a; font-size: 13px; }
+  details { margin-top: 10px; font-size: 13px; color: #c2b8a6; line-height: 1.5; }
+  summary { cursor: pointer; color: #efe6d6; font-weight: 700; }
+  #best, #status { margin-top: 8px; font-size: 13px; color: #ffcf8a; min-height: 16px; }
+  #status { color: #ff9a80; font-size: 15px; font-weight: 700; }
+  kbd { background: #262a32; border-radius: 4px; padding: 0 5px; font-family: inherit; }
+  #hud { position: fixed; inset: 0; pointer-events: none; z-index: 5; font-weight: 800; text-shadow: 0 2px 6px #000; }
+  #cross { position: absolute; left: 50%; top: 50%; width: 18px; height: 18px; margin: -9px 0 0 -9px; transition: opacity .15s; }
+  #cross::before, #cross::after { content: ""; position: absolute; background: rgba(255,240,220,0.85); }
+  #cross::before { left: 8px; top: 0; width: 2px; height: 18px; } #cross::after { top: 8px; left: 0; height: 2px; width: 18px; }
+  #tl { position: absolute; left: 18px; top: 14px; }
+  #hRound { font-family: Georgia, serif; font-size: 52px; color: #c8261a; line-height: 1; }
+  #hLeft { font-size: 14px; color: #ddd; margin-top: 4px; }
+  #tr { position: absolute; right: 18px; top: 14px; text-align: right; font-size: 28px; color: #ffe2a8; }
+  #tr small { display: block; font-size: 12px; color: #bbb; letter-spacing: .1em; }
+  #br { position: absolute; right: 20px; bottom: 18px; text-align: right; }
+  #hGun { font-size: 15px; color: #ddd; }
+  #hAmmo { font-size: 34px; color: #f2f2f2; } #hAmmo.low { color: #ff5a3a; }
+  #bl { position: absolute; left: 18px; bottom: 22px; width: 240px; }
+  #hpbar { height: 12px; background: rgba(40,20,18,0.8); border-radius: 6px; overflow: hidden; border: 1px solid rgba(255,255,255,0.15); }
+  #hHp { height: 100%; width: 100%; background: #6fd36a; transition: width .15s; }
+  #hTip { position: absolute; left: 50%; bottom: 80px; transform: translateX(-50%); font-size: 16px; color: #f3e7cf; white-space: nowrap; }
+  #banner { position: fixed; left: 0; right: 0; top: 22%; text-align: center; pointer-events: none; opacity: 0; transition: opacity .5s; z-index: 6; }
+  #banner.show { opacity: 1; }
+  #banner b { display: block; font-family: Georgia, serif; font-size: clamp(44px, 9vw, 96px); letter-spacing: .06em; text-shadow: 0 4px 20px #000; }
+  #banner span { display: block; font-size: 18px; color: #efe2cc; text-shadow: 0 2px 8px #000; margin-top: 4px; }
+  #deskhelp { position: fixed; left: 12px; bottom: 52px; background: rgba(8,9,12,0.7); padding: 6px 10px; border-radius: 8px; font-size: 11px; line-height: 1.5; color: #cfc6b6; pointer-events: none; z-index: 5; }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+
+<div id="hud" hidden>
+  <div id="cross"></div>
+  <div id="tl"><div id="hRound">–</div><div id="hLeft"></div></div>
+  <div id="tr"><small>PUAN</small><span id="hPts">0</span></div>
+  <div id="bl"><div id="hpbar"><div id="hHp"></div></div></div>
+  <div id="br"><div id="hGun"></div><div id="hAmmo"></div></div>
+  <div id="hTip"></div>
+</div>
+<div id="banner"></div>
+
+<div id="menu">
+  <div class="card">
+    <h1>SON <span>MEVZİ</span></h1>
+    <p class="tag">Sisli bir gece, yol kenarında terk edilmiş bir benzin istasyonu. Kum torbalarının ve tahta barikatların arkasında round round hayatta kal. Puan topla, silah al, yükselt. Meta Quest 3 için.</p>
+    <div class="safety"><b>Güvenlik ve uyarı:</b> Etrafında en az 2 × 2 m boş alan olsun, sınırını (Guardian) kur, bilek kayışlarını tak. Oyunda kan ve korkutucu sahneler var. Başın dönerse dur.</div>
+
+    <div class="row">
+      <label><input id="optEasy" type="checkbox"> Kolay dolum (A tuşu doldurur)</label>
+      <label><input id="optLefty" type="checkbox"> Solak (silah sol elde)</label>
+      <label><input id="optPerf" type="checkbox"> Performans modu</label>
+      <label><input id="optSound" type="checkbox"> Ses</label>
+    </div>
+
+    <div class="btns">
+      <button id="vr" disabled>VR'da Oyna</button>
+      <button id="flat">Ekranda oyna</button>
+    </div>
+    <div id="xrinfo">VR desteği kontrol ediliyor…</div>
+    <a id="newtab" href="#" target="_blank" rel="noopener" hidden>Yeni sekmede aç</a>
+    <div id="status"></div>
+
+    <details>
+      <summary>Nasıl oynanır?</summary>
+      <p><b>Amaç:</b> Zombiler sisin içinden gelir, üç tahta barikatı söker ve içeri tırmanır. Onları barikatta durdur. Kafa vuruşu çok daha güçlü. Her vuruş 10, her ölüm 60, kafadan ölüm 100 puan. Arka taraftaki tezgâhtan silah, cephane, yelek ve yükseltme alırsın.</p>
+      <p><b>VR'da:</b> Tetik ateş eder. <b>A/X</b> şarjörü çıkarır. Öbür elle beline uzanıp <b>yan tuşa</b> bas, şarjörü al, silahın altındaki ağza götür. Sürgü geride kaldıysa <b>B/Y</b> ile bırak ya da sürgüyü öbür elle tutup geri çek. Pompalıda kovanları tek tek tak, ön kabzayı tutup geri ileri çek. Uzun silahlarda öbür elle ön kabzayı tutarsan sekme azalır. Barikatın tahtalarına öbür eli uzatıp yan tuşu basılı tut: tahta çakılır. Silah elinin yan tuşuyla belden tabancayı, omzunun arkasından uzun silahı alırsın, ya da çubuğa bas. Öbür el çubuğu yürür, silah eli çubuğu döner. Öbür elin X tuşu feneri, Y tuşu duraklatmayı açar.</p>
+      <p><b>Ekranda:</b> Tıkla, fareyle nişan al. Sol tık ateş, sağ tık nişangâh. <kbd>WASD</kbd> yürü, <kbd>R</kbd> doldur, <kbd>1</kbd>/<kbd>2</kbd> ya da <kbd>Q</kbd> silah değiştir, <kbd>F</kbd> basılı barikat onar, <kbd>T</kbd> fener, tezgâha bakıp tıkla ya da <kbd>E</kbd> satın al, <kbd>Enter</kbd> round'u hemen başlat, <kbd>Esc</kbd> duraklat (fare kilitlenmiyorsa <kbd>P</kbd>).</p>
+      <p>Bu özgün bir oyundur. Adı, mekânı ve tasarımı bu oyuna özeldir.</p>
+    </details>
+    <div id="best"></div>
+  </div>
+</div>
+
+<div id="deskhelp" hidden>Sol tık ateş • sağ tık nişan • WASD yürü • R doldur • 1/2 silah • F onar • E satın al • Esc duraklat</div>
+
+<script type="module" src="./game.js"></script>
+</body>
+</html>
