@@ -3,9 +3,13 @@ import * as THREE from './three.module.js';
 import * as T from './tex.js';
 import { Sound } from './audio.js';
 import { buildWorld, buildEnv, ZONE } from './world.js';
-import { buildBody, makeMaterial, makeZombieMesh, rayHit, pose, hitImpulse } from './zombie.js';
+import { makeZombieMesh, rayHit, pose, hitImpulse } from './zombie.js';
+import { buildBody, makeZombieMaterial } from './body.js';
+import { zombieAtlas } from './zskin.js';
 import { GUNS, UPG, DEG, gunMats, buildGun, looseMag, buildGlove, poseGlove } from './guns.js';
+import { createLaser, updateLaser, setLaserVisible, setLaserScreen } from './laser.js';
 import { Panel, panelBg, roundRect } from './ui3d.js';
+import { createGore } from './gore.js';
 
 const V3 = THREE.Vector3, Q = THREE.Quaternion, UP = new V3(0, 1, 0);
 const $ = id => document.getElementById(id);
@@ -38,26 +42,25 @@ camera.position.set(0, 1.65, 0);
 const rig = new THREE.Group(); rig.add(camera); scene.add(rig);
 const W = buildWorld(scene, { perf: cfg.perf });
 const sfx = new Sound(); sfx.on = cfg.sound;
+W.onFlicker = (on, k, changed) => sfx.flicker(on, k, changed); // arızalı floresan tüpünün vızıltısı ışıkla eşzamanlı
 
 // ================= zombi kaynakları =================
-const atlas = T.zombieAtlas(1024), zMat = makeMaterial(atlas);
+const atlas = zombieAtlas(1024), zMat = makeZombieMaterial(atlas);
 const VARS = [
-  { shirt: 0x7f8f9e, pants: 0x4b5566, skin: 0xe9efe2, sleeves: true, seed: 1 },
-  { shirt: 0xa6503c, pants: 0x3d3b38, skin: 0xf0eadc, sleeves: false, seed: 2 },
-  { shirt: 0x5a6a48, pants: 0x5f564a, skin: 0xdfe6d6, sleeves: true, seed: 3, bulk: 1.08 },
-  { shirt: 0xd2ccbd, pants: 0x2f3542, skin: 0xf2ece4, sleeves: false, seed: 4, hair: false },
-  { shirt: 0x2e3a55, pants: 0x6a6458, skin: 0xe2e2d8, sleeves: true, seed: 5, bulk: 0.92 },
-  { shirt: 0x8a7a52, pants: 0x40463c, skin: 0xe6eadb, sleeves: true, seed: 6 }
+  { shirt: 0x5d6772, pants: 0x353c47, skin: 0xb3b9a6, sleeves: true, seed: 1 },
+  { shirt: 0x7a4234, pants: 0x2e2c2a, skin: 0xbab3a0, sleeves: false, seed: 2 },
+  { shirt: 0x47533b, pants: 0x4a4339, skin: 0xa9b29c, sleeves: true, seed: 3, bulk: 1.08 },
+  { shirt: 0x8c8574, pants: 0x262b35, skin: 0xbcb4a6, sleeves: false, seed: 4, hair: false },
+  { shirt: 0x28324a, pants: 0x524d43, skin: 0xaeae9f, sleeves: true, seed: 5, bulk: 0.92 },
+  { shirt: 0x6b5f40, pants: 0x31362e, skin: 0xb1b6a2, sleeves: true, seed: 6 }
 ];
 const VGEO = VARS.map(buildBody);
-const BGEO = buildBody({ shirtless: true, pants: 0x3a3a34, skin: 0xd8e0cc, bulk: 1.32, hair: false, brute: true, seed: 9 });
-const stumpMat = new THREE.MeshStandardMaterial({ color: 0x5a0806, roughness: 0.35 });
-const stumpGeo = new THREE.CylinderGeometry(0.05, 0.055, 0.04, 8);
+const BGEO = buildBody({ shirtless: true, pants: 0x2c2c27, skin: 0xa3ab93, bulk: 1.32, hair: false, brute: true, seed: 9 });
 
 // ================= silah kaynakları =================
 const GM = gunMats(T.gunmetal());
 const gloveMat = new THREE.MeshStandardMaterial({ color: 0x2b2a27, roughness: 0.8, metalness: 0.05 });
-const muzzleTex = T.muzzleTex(), dotTex = T.softDot(64), holeTex = T.bulletHole(), bloodTex = T.bloodSplat(), woundTex = T.woundTex(), sprayTex = T.sprayTex();
+const muzzleTex = T.muzzleTex(), dotTex = T.softDot(64), holeTex = T.bulletHole();
 
 // ================= oyun durumu =================
 const S = {
@@ -81,6 +84,7 @@ function makeWeapon(id, side = null, lv = null) {
     rk: { p: 0, y: 0, b: 0, r: 0, c: 0, vp: 0, vy: 0, vb: 0, vr: 0 }, heat: 0, smokeT: 0, slideBack: 0, pumpOff: 0, counter: null,
     muzzle: new V3(), dir: new V3(0, 0, -1), hand: null, reloadStep: null, reloadT: 0, hipT: 0, pumpT: 0 };
   if (id === 'shotgun') w.mag = spec.mag;
+  w.laser = createLaser(model); // namlu altı lazer (silah grubuna bağlı)
   // cephane sayacı (silahın arkasında)
   const cp = new Panel(0.06, 0.03, 128, 64, { renderOrder: 3 }); cp.mesh.position.copy(model.pts.counter); cp.mesh.rotation.x = -0.35; cp.mesh.rotation.y = Math.PI * 0; model.group.add(cp.mesh);
   cp.mesh.rotation.set(-0.5, Math.PI, 0); cp.mesh.position.z += 0.0; w.counter = cp;
@@ -168,9 +172,6 @@ class Particles {
     this.geo.attributes.position.needsUpdate = true;
   }
 }
-const blood = new Particles(500, 0.075, THREE.NormalBlending, 0x8a0b07, 0.95);
-const spray = new Particles(800, 0.06, THREE.NormalBlending, 0x7a0806, 1.0); // çıkış deliğinden püsküren ince damlalar
-const mist = new Particles(200, 0.3, THREE.NormalBlending, 0x5a0906, 0.5);
 const sparks = new Particles(200, 0.03, THREE.AdditiveBlending, 0xffb060, 1);
 const dust = new Particles(200, 0.16, THREE.NormalBlending, 0x7a7266, 0.5);
 const smoke = new Particles(120, 0.12, THREE.NormalBlending, 0x9a9890, 0.18);
@@ -179,13 +180,7 @@ const smoke = new Particles(120, 0.12, THREE.NormalBlending, 0x9a9890, 0.18);
 const decals = []; let decalI = 0;
 const decalGeo = new THREE.PlaneGeometry(1, 1);
 const holeMat = new THREE.MeshBasicMaterial({ map: holeTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, fog: true });
-const bloodMat = new THREE.MeshStandardMaterial({ map: bloodTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, roughness: 0.25, metalness: 0 });
-const sprayMat = new THREE.MeshStandardMaterial({ map: sprayTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, roughness: 0.2, metalness: 0 });
 for (let i = 0; i < 150; i++) { const m = new THREE.Mesh(decalGeo, holeMat); m.visible = false; m.renderOrder = 1; scene.add(m); decals.push(m); }
-const growing = []; // büyüyen kan gölleri
-// zombinin bedenine yapışan kurşun yaraları
-const woundMat = new THREE.MeshStandardMaterial({ map: woundTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, roughness: 0.3, metalness: 0 });
-const woundGeo = new THREE.PlaneGeometry(1, 1);
 function decal(pos, normal, size, mat) {
   const m = decals[decalI]; decalI = (decalI + 1) % decals.length;
   m.material = mat; m.visible = true; m.scale.set(size, size, 1);
@@ -213,10 +208,12 @@ const mLight = new THREE.PointLight(0xffb060, 0, 7, 1.6); scene.add(mLight);
 // fener (silahın altında)
 const torch = new THREE.SpotLight(0xfff2dc, 0, 28, 0.36, 0.55, 1.3); scene.add(torch, torch.target);
 let torchOn = true;
+// kan, yara, iz, parça: gore.js (sabit havuzlar, 1 çizim çağrısı başına sistem)
+const gore = createGore({ scene, W, ZONE, worldHit: (o, d, t) => worldHit(o, d, t), torch, flash: mLight, perf: cfg.perf, zombies });
+const growing = gore.pools, blood = gore.drops, spray = gore.drops;
 // kovanlar, düşen şarjörler, gövde parçaları
 const debris = [];
 const casingGeo = new THREE.CylinderGeometry(0.0045, 0.0045, 0.02, 6), shellGeo = new THREE.CylinderGeometry(0.0095, 0.0095, 0.065, 8);
-const chunkGeo = new THREE.IcosahedronGeometry(0.035, 0), chunkMat = new THREE.MeshStandardMaterial({ color: 0x5c0a08, roughness: 0.5 });
 function spawnDebris(mesh, pos, vel, life, opts = {}) {
   if (debris.length > 60) { const d = debris.shift(); scene.remove(d.mesh); }
   mesh.position.copy(pos); scene.add(mesh);
@@ -236,7 +233,7 @@ function updateDebris(dt) {
       d.bounced = true;
       if (Math.abs(d.vel.y) < 0.6) { d.rest = true; d.mesh.rotation.x = Math.PI / 2; d.mesh.rotation.z = rand(0, 6); }
       d.vel.y *= -0.35; d.vel.x *= 0.5; d.vel.z *= 0.5; d.spin.multiplyScalar(0.5);
-      if (d.splat && !d.splatted) { d.splatted = true; decal(_t.set(d.mesh.position.x, 0.005, d.mesh.position.z), UP, rand(0.15, 0.3), bloodMat); }
+      if (d.splat && !d.splatted) { d.splatted = true; gore.splat(d.mesh.position, rand(0.15, 0.3)); }
     }
   }
 }
@@ -470,6 +467,26 @@ function worldHit(o, d, maxT) {
   return best;
 }
 const _ro = new V3(), _rd = new V3();
+// mermi ışınının kaynağı/yönü: VR'de namlu ağzı, masaüstünde kamera merkezi (lazer de aynısını kullanır)
+function aimRay(w, o, d) { if (isXR()) { o.copy(w.muzzle); d.copy(w.dir); } else { camera.getWorldPosition(o); camera.getWorldDirection(d); o.addScaledVector(d, 0.3); } }
+// lazer nişangâh: elde tutulan her silah için mermiyle aynı ışın, aynı isabet testleri (duvar/zemin + zombi)
+const _lo = new V3(), _ld = new V3();
+function updateLasers() {
+  const playing = S.state !== 'menu';
+  headFrame();
+  if (isXR()) { const xc = renderer.xr.getCamera(); setLaserScreen(xc.cameras.length && xc.cameras[0].viewport ? xc.cameras[0].viewport.w : 1600); } else setLaserScreen(renderer.domElement.height);
+  for (const w of allW()) {
+    const L = w.laser; if (!L) continue;
+    if (!playing || !w.hand || !w.model.group.visible) { setLaserVisible(L, false); continue; }
+    L.on = true; aimRay(w, _lo, _ld);
+    const maxT = 80, wh = worldHit(_lo, _ld, maxT);
+    let zt = wh ? wh.t : maxT, zp = null;
+    for (const z of zombies) { if (z.dead) continue; const h = rayHit(z, _lo, _ld, zt); if (h && h.t < zt) { zt = h.t; zp = h.point; } }
+    if (zp) updateLaser(L, _lo, _ld, zt, zp, null, _head);
+    else if (wh) updateLaser(L, _lo, _ld, wh.t, null, wh.n, _head);
+    else updateLaser(L, _lo, _ld, null, null, null, _head);
+  }
+}
 function fire(w, side = w.hand || wSide()) {
   const sp = w.spec;
   if (!w || S.state === 'menu' || S.state === 'over' || S.paused) return;
@@ -480,7 +497,7 @@ function fire(w, side = w.hand || wSide()) {
   else { if (w.magIn && w.mag > 0) { w.mag--; } else w.chamber = false; w.slideBack = 1; }
   drawCounter(w); S.shots++;
   // ışın kaynağı
-  if (isXR()) { _ro.copy(w.muzzle); _rd.copy(w.dir); } else { camera.getWorldPosition(_ro); camera.getWorldDirection(_rd); _ro.addScaledVector(_rd, 0.3); }
+  aimRay(w, _ro, _rd);
   const dmgM = UPG.dmg.mult[w.lv.dmg], braced = isSupported(w), dual = !!(handW('L') && handW('R'));
   let spread = sp.spread * DEG * (braced ? 0.7 : (sp.twoHand && isXR() ? 1.6 : 1)) * (!isXR() ? (dual ? 1.15 : desk.ads > 0.5 ? 0.5 : 1.3) : 1);
   let anyHit = false, anyHead = false; const hitZ = new Map(); let wounds = 0;
@@ -543,49 +560,21 @@ const KICK = {
   shotgun: { p: 0.5, b: 0.095, y: 0.06, r: 0.1, c: 0 }
 };
 const HAP = {
-  pistol: [[0, 1.0, 28], [30, 0.45, 55]],
-  smg: [[0, 0.8, 22], [24, 0.3, 25]],
-  rifle: [[0, 1.0, 26], [28, 0.55, 40]],
-  shotgun: [[0, 1.0, 70], [72, 0.75, 90], [165, 0.35, 90]]
+  pistol: [[0, 1.0, 22], [24, 0.55, 38], [70, 0.18, 30]],
+  smg: [[0, 0.85, 18], [20, 0.35, 22]],
+  rifle: [[0, 1.0, 24], [26, 0.65, 34], [66, 0.25, 40]],
+  shotgun: [[0, 1.0, 60], [62, 0.85, 80], [150, 0.45, 90], [260, 0.15, 80]]
 };
 const POWER = { pistol: 34, smg: 26, rifle: 46, shotgun: 20 }; // tane başına (pompalıda 8 saçma)
 const PART_MUL = { head: 3.0, torso: 1.0, arm: 0.7, leg: 0.75 };
 // mermi bir zombiye girdi: giriş/çıkış kanı, arkadaki duvara sıçrama, bedende yara izi, vurulan yerin savrulması
 function bulletImpact(z, h, d, w, wound) {
-  const head = h.part === 'head', tor = h.part === 'torso', pel = w.id === 'shotgun';
-  blood.emit(h.point, _t2.copy(d).multiplyScalar(-0.5), head ? 10 : pel ? 2 : 5, 1.6, 0.6, 0.5);
-  spray.emit(h.point, d, head ? 30 : tor ? (pel ? 6 : 18) : (pel ? 4 : 10), head ? 4.8 : 3.8, 0.26, 0.6);
-  mist.emit(h.point, d, head ? 6 : pel ? 1 : 3, 0.9, 0.35, 0.45, -0.6);
-  if (!pel || Math.random() < 0.3) splatterBehind(h.point, d, head ? 1.1 : tor ? 0.85 : 0.6);
-  if (wound) addWound(z, h, d, pel ? 0.06 : head ? 0.075 : 0.095);
-  hitImpulse(z, h.bone, h.point, d, POWER[w.id] * (head ? 1.15 : 1) / (z.kind === 'brute' ? 2.2 : 1));
-  if (wound) sfx.flesh(h.point, head, h.part);
+  gore.impact(z, h, d, w.id, wound);
+  hitImpulse(z, h.bone, h.point, d, POWER[w.id] * (h.part === 'head' ? 1.15 : 1) / (z.kind === 'brute' ? 2.2 : 1));
+  if (wound) sfx.flesh(h.point, h.part === 'head', h.part);
 }
-// mermi çıktıktan sonra arkadaki duvara, torbaya ya da yere kan sıçrar
-function splatterBehind(p, d, s) {
-  _t3.copy(p).addScaledVector(d, 0.25);
-  const wh = worldHit(_t3, d, 3.2);
-  if (wh) { _t.copy(_t3).addScaledVector(d, wh.t); const m = decal(_t, wh.n, rand(0.35, 0.7) * s, sprayMat); m.rotateZ(Math.atan2(d.y, Math.hypot(d.x, d.z)) * 0 + rand(-0.4, 0.4)); return; }
-  if (Math.random() < 0.75) { const k = rand(0.5, 1.9); _t.set(p.x + d.x * k + rand(-0.15, 0.15), 0.006, p.z + d.z * k + rand(-0.15, 0.15)); decal(_t, UP, rand(0.2, 0.45) * s, Math.random() < 0.5 ? sprayMat : bloodMat); }
-}
-// yarayı vurulan kemiğe yapıştır
-const _wq = new Q(), _zero = new V3();
-const WOUND_IN = { chest: 0.03, spine: 0.04, hips: 0.02, head: -0.002, neck: 0.01, uArmL: 0.008, uArmR: 0.008, thighL: 0.012, thighR: 0.012, shinL: 0.02, shinR: 0.02 };
-function addWound(z, h, d, size) {
-  const bone = z.bones[h.bone]; if (!bone) return;
-  const ws = z.wounds || (z.wounds = []);
-  if (ws.length >= 14) { const o = ws.shift(); o.parent && o.parent.remove(o); }
-  // isabet kapsülü deriden biraz dışarıda: yarayı kemiğe göre içeri it (ağ ışını Quest'te pahalı)
-  _t.copy(h.point).addScaledVector(d, WOUND_IN[h.bone] ?? 0.01);
-  const m = new THREE.Mesh(woundGeo, woundMat); m.renderOrder = 2;
-  _m.lookAt(_zero, d, UP); _wq.setFromRotationMatrix(_m); // +Z ateş edene bakar, doku aşağı akar
-  bone.updateWorldMatrix(true, false);
-  const bq = bone.getWorldQuaternion(_q).invert(), bs = bone.getWorldScale(_t2);
-  bone.worldToLocal(m.position.copy(_t));
-  m.quaternion.copy(bq).multiply(_wq); m.rotateZ(rand(-0.25, 0.25));
-  const sz = size * rand(0.85, 1.2) / (bs.x || 1); m.scale.set(sz, sz * 1.5, 1);
-  bone.add(m); ws.push(m);
-}
+// mermi çıktıktan sonra arkadaki duvara, torbaya ya da yere kan sıçrar (yöne göre uzar)
+function splatterBehind(p, d, s) { gore.splatterBehind(p, d, s); }
 const casM = GM.brass;
 function ejectCasing(w, shell) {
   const G = w.model.group; _t.copy(w.model.pts.eject).applyMatrix4(G.matrixWorld);
@@ -605,7 +594,7 @@ function ejectMag(w) {
   sfx.magOut(_t); buzz(hSide(w), 0.25, 30); drawCounter(w); shopDirty = true;
 }
 function insertMag(w, rounds) {
-  w.magIn = true; w.mag = rounds; sfx.magIn(w.muzzle); buzz(hSide(w), 0.5, 40); drawCounter(w);
+  w.magIn = true; w.mag = rounds; sfx.magIn(w.muzzle); buzzSeq(hSide(w), [[0, 0.6, 18], [40, 0.3, 20]]); drawCounter(w);
   if (!w.chamber && cfg.easy) rackSlide(w);
 }
 function rackSlide(w) {
@@ -614,7 +603,7 @@ function rackSlide(w) {
   else if (w.chamber) ejectCasing(w, false);
   w.chamber = false;
   if (w.magIn && w.mag > 0) { w.mag--; w.chamber = true; }
-  w.slideBack = 1; sfx.rack(w.muzzle); buzz(hSide(w), 0.45, 35); drawCounter(w);
+  w.slideBack = 1; sfx.rack(w.muzzle); buzzSeq(hSide(w), [[0, 0.5, 25], [90, 0.7, 30]]); drawCounter(w);
 }
 function slideRelease(w) { // B/Y: sürgü kilitliyse bırak, pompalıda pompala
   if (w.spec.reload === 'mag') { if (!w.chamber && w.magIn && w.mag > 0) { w.mag--; w.chamber = true; w.slideBack = 1; sfx.rack(w.muzzle); buzz(hSide(w), 0.4, 30); drawCounter(w); } }
@@ -626,7 +615,7 @@ function doPump(w) {
   else if (w.needsPump) ejectCasing(w, true);
   w.needsPump = false; w.chamber = false;
   if (w.mag > 0) { w.mag--; w.chamber = true; }
-  const mp = w.muzzle.clone(); sfx.pump(mp, true); setTimeout(() => sfx.pump(mp, false), 140); buzz(hSide(w), 0.35, 30); drawCounter(w);
+  const mp = w.muzzle.clone(); sfx.pump(mp, true); setTimeout(() => sfx.pump(mp, false), 140); buzzSeq(hSide(w), [[0, 0.5, 25], [140, 0.7, 30]]); drawCounter(w);
 }
 function insertShell(w) { if (w.mag >= cap(w)) return false; w.mag++; sfx.shellIn(w.muzzle); buzz(hSide(w), 0.35, 25); drawCounter(w); return true; }
 const needsAmmo = w => w.spec.reload === 'mag' ? !w.magIn : w.mag < cap(w);
@@ -723,7 +712,7 @@ function spawnZombie(kind) {
   return z;
 }
 function removeZombie(z) { scene.remove(z.mesh); z.mesh.skeleton.dispose(); const i = zombies.indexOf(z); if (i >= 0) zombies.splice(i, 1); }
-function addStump(z, bone, y) { const s = new THREE.Mesh(stumpGeo, stumpMat); s.position.y = y; z.bones[bone].add(s); return s; }
+function addStump(z, bone, y) { return gore.stump(z, bone, y); }
 function damageZombie(z, dmg, hit, dir, w, e = null) {
   if (z.dead) return;
   const brute = z.kind === 'brute', frac = dmg / z.maxHp, parts = e ? e.parts : { [hit.part]: dmg };
@@ -756,10 +745,9 @@ function damageZombie(z, dmg, hit, dir, w, e = null) {
     const key = (hh.part === 'arm' ? 'arm' : 'leg') + hh.limb; z.limb[key] += dmg / (e ? e.hits.length : 1);
     if (!z.lost[key] && z.limb[key] > z.maxHp * 0.45 && z.hp > 0) {
       z.lost[key] = true; const bone = (hh.part === 'arm' ? 'fArm' : 'shin') + hh.limb;
+      gore.sever(z, bone, hh.point, dir); // kopan parça zombinin kendi ağından uçar, et/kemik parçaları, kan patlaması
       z.bones[bone].scale.setScalar(0.001); const st = addStump(z, hh.part === 'arm' ? 'uArm' + hh.limb : 'thigh' + hh.limb, hh.part === 'arm' ? -0.27 : -0.41);
-      for (let i = 0; i < 4; i++) { const c = new THREE.Mesh(chunkGeo, chunkMat); c.scale.setScalar(rand(0.6, 1.3)); spawnDebris(c, hh.point, new V3(rand(-1.5, 1.5), rand(1, 3), rand(-1.5, 1.5)).addScaledVector(dir, 2), 5, { splat: true, floor: 0.02 }); }
-      blood.emit(hh.point, UP, 24, 2.5, 0.8, 0.8); spray.emit(hh.point, dir, 20, 3, 0.5, 0.6);
-      z.bleed.push({ obj: st, t: 3.0, k: 0 });
+      z.bleed.push({ obj: st, t: 3.5, k: 0 });
       if (hh.part === 'leg') { z.crawl = true; z.speed = 0.4; z.kneel = 0; if (z.state === 'attack') z.state = 'chase'; }
       break;
     }
@@ -774,10 +762,8 @@ function killZombie(z, hit, dir, w, e = null) {
   if (head && (w.id === 'shotgun' || w.id === 'rifle' || Math.random() < 0.55)) {
     const hp = (e && e.hits.find(h => h.part === 'head')) || hit;
     z.lost.head = true; z.bones.head.scale.setScalar(0.001); const st = addStump(z, 'neck', 0.1);
-    blood.emit(hp.point, UP, 40, 3.2, 0.9, 0.9); spray.emit(hp.point, dir, 50, 5, 0.4, 0.7); mist.emit(hp.point, dir, 12, 1.2, 0.6, 0.7, -0.6);
-    for (let i = 0; i < 6; i++) { const c = new THREE.Mesh(chunkGeo, chunkMat); c.scale.setScalar(rand(0.5, 1.2)); spawnDebris(c, hp.point, new V3(rand(-2, 2), rand(1.5, 3.5), rand(-2, 2)).addScaledVector(dir, 2.5), 6, { splat: true, floor: 0.02 }); }
-    splatterBehind(hp.point, dir, 1.6);
-    z.bleed.push({ obj: st, t: 2.5, k: 0 });
+    gore.headBurst(z, hp.point, dir, w.id === 'shotgun' || w.id === 'rifle' ? 1.3 : 1);
+    z.bleed.push({ obj: st, t: 4.0, k: 0 });
   }
   // ölüş biçimi: kafadan vurulan dizleri kırılıp çöker, yakın pompalı savurur, diğerleri devrilir
   const close = e && e.dist < 4.5;
@@ -789,12 +775,10 @@ function killZombie(z, hit, dir, w, e = null) {
   if (z.slot) { z.slot.busy = null; z.slot = null; }
   shopDirty = true; drawWrist();
   z.poolT = z.deathType === 'crumple' ? 1.0 : 0.75;
+  if (!z.lost.head) sfx.death(z.mesh.position, z.kind, z);
 }
-// yere yayılan kan gölü
-function updatePools(dt) {
-  for (let i = growing.length - 1; i >= 0; i--) { const g = growing[i]; g.t += dt; const k = Math.min(1, g.t / g.dur); const s = g.s0 + (g.s1 - g.s0) * (1 - Math.pow(1 - k, 2)); g.m.scale.set(s, s, 1); if (k >= 1 || !g.m.visible) growing.splice(i, 1); }
-}
-function bloodPool(x, zz, size) { const m = decal(_t.set(x, 0.006, zz), UP, 0.15, bloodMat); growing.push({ m, t: 0, dur: rand(2.5, 4), s0: 0.15, s1: size }); }
+// yere yayılan kan gölü (yavaş büyür; gore.update büyütür)
+function bloodPool(x, zz, size) { gore.pool(x, zz, size); }
 // Engellerden ve birbirinden kaçın
 function steer(z, tx, tz, dt, speed) {
   const p = z.mesh.position; let dx = tx - p.x, dz = tz - p.z; const d = Math.hypot(dx, dz) || 1; dx /= d; dz /= d;
@@ -821,17 +805,16 @@ function updateZombies(dt) {
     // geri itilme (ölüyken de kayar)
     if (z.kb.lengthSq() > 1e-4) { z.mesh.position.addScaledVector(z.kb, dt); z.kb.multiplyScalar(Math.exp(-dt * (z.dead ? 4 : 7))); if (!z.dead && z.state === 'chase') { const r = Math.hypot(z.mesh.position.x, z.mesh.position.z); if (r > ZONE.inner) { z.mesh.position.x *= ZONE.inner / r; z.mesh.position.z *= ZONE.inner / r; } } }
     // güdükten fışkıran kan (kalp atışıyla)
-    for (let j = z.bleed.length - 1; j >= 0; j--) { const bl = z.bleed[j]; bl.t -= dt; bl.k += dt; if (bl.t <= 0) { z.bleed.splice(j, 1); continue; } if (Math.sin(bl.k * 9) > 0.2) { bl.obj.getWorldPosition(_t3); bl.obj.getWorldQuaternion(_q); _t2.set(0, -1, 0).applyQuaternion(_q); spray.emit(_t3, _t2, 2, 1.6 * Math.min(1, bl.t), 0.3, 0.5); } }
+    gore.bleedTick(z, dt);
     // yaralı zombi yere kan damlatır
-    if (!z.dead && z.wounds.length) { z.dripT -= dt; if (z.dripT < 0) { z.dripT = rand(0.5, 1.2) / Math.min(3, z.wounds.length); decal(_t.set(z.mesh.position.x + rand(-0.15, 0.15), 0.006, z.mesh.position.z + rand(-0.15, 0.15)), UP, rand(0.05, 0.12), bloodMat); } }
+    gore.dripTick(z, dt);
     if (z.dead) {
       z.deadT += dt;
       const delay = z.deathType === 'crumple' ? 0.36 : 0, dur = z.deathType === 'blown' ? 0.5 : z.deathType === 'crumple' ? 0.55 : 0.75;
-      const k = clamp((z.deadT - delay) / dur, 0, 1), e = k * k;
-      z.mesh.rotation.x = lerp(z.startRotX, z.fallDir * Math.PI / 2 * 0.97, e); z.mesh.position.y = lerp(z.startY, 0.1 * z.scale, e);
-      if (!z.thudded && k >= 1) { z.thudded = true; sfx.thud(z.mesh.position, z.kind === 'brute'); dust.emit(_t.set(z.mesh.position.x, 0.1, z.mesh.position.z), UP, 6, 0.8, 0.9, 0.7, -1); }
-      if (z.poolT > 0) { z.poolT -= dt; if (z.poolT <= 0) { const fd = z.deathType === 'crumple' ? 0.55 : 0.8; bloodPool(z.mesh.position.x + Math.sin(z.yaw) * z.fallDir * fd, z.mesh.position.z + Math.cos(z.yaw) * z.fallDir * fd, rand(0.9, 1.5) * (z.kind === 'brute' ? 1.3 : 1)); } }
-      if (z.deadT > 9) z.mesh.position.y -= (z.deadT - 9) * 0.12;
+      const k = clamp((z.deadT - delay) / dur, 0, 1);
+      // düşüş, yere değme ve batma zombie.js pose() içinde (gövde ölçümüyle); burada yalnızca çarpma sesi/tozu
+      if (!z.thudded && (z.landed ?? k >= 1)) { z.thudded = true; z.bones.chest.getWorldPosition(_t); _t.y = 0.1; sfx.thud(_t, z.kind === 'brute'); dust.emit(_t, UP, 6, 0.8, 0.9, 0.7, -1); }
+      if (z.poolT > 0) { z.poolT -= dt; if (z.poolT <= 0) { z.bones.spine.getWorldPosition(_t2); bloodPool(_t2.x, _t2.z, rand(0.9, 1.5) * (z.kind === 'brute' ? 1.3 : 1)); } } // kan gölü gövdenin altında
       if (z.deadT > 11) { removeZombie(z); continue; }
       pose(z, dt); continue;
     }
@@ -839,7 +822,7 @@ function updateZombies(dt) {
     const sp = stop ? 0 : z.speed * (1 - z.flinch * 0.6) * (1 - Math.min(0.8, z.var.limp) * 0.45);
     const pos = z.mesh.position; const b = z.bar;
     // inilti
-    z.groanT -= dt; if (z.groanT < 0) { z.groanT = z.kind === 'runner' ? rand(1.2, 3) : rand(2.5, 6); sfx.groan(_t.set(pos.x, 1.6 * z.scale, pos.z), z.kind); }
+    z.groanT -= dt; if (z.groanT < 0) { z.groanT = z.kind === 'runner' ? rand(1.2, 3) : rand(2.5, 6); sfx.groan(_t.set(pos.x, 1.6 * z.scale, pos.z), z.kind, z); }
     if (z.crawl) { z.mesh.rotation.x = Math.PI / 2 * 0.9; pos.y = 0.13 * z.scale; }
     if (z.state === 'approach') {
       if (plankCount(b) > 0) {
@@ -873,6 +856,7 @@ function updateZombies(dt) {
       faceTo(z, px, pz, dt);
       if (stop) { pose(z, dt); continue; }
       const prev = z.atkP; z.atkP += dt / (z.kind === 'runner' ? 0.75 : z.kind === 'brute' ? 1.3 : 1.05);
+      if (prev < 0.15 && z.atkP >= 0.15 && !z.lost.head) sfx.snarl(_t.set(pos.x, 1.55 * z.scale, pos.z), z.kind, z);
       if (prev < 0.62 && z.atkP >= 0.62) {
         sfx.swipe(_t.set(pos.x, 1.3, pos.z));
         const dp = Math.hypot(px - pos.x, pz - pos.z);
@@ -880,7 +864,7 @@ function updateZombies(dt) {
       }
       if (z.atkP >= 1) { z.atkP = 0; z.state = z.atkFrom === 'tear' && plankCount(b) > 0 ? 'tear' : z.atkFrom === 'tear' ? 'approach' : 'chase'; }
     }
-    if (z.moveSpeed > 0) z.phase += dt * z.moveSpeed * (z.kind === 'runner' ? 2.4 : 3.4) / z.scale;
+    if (z.moveSpeed > 0) { const p0 = z.phase; z.phase += dt * z.moveSpeed * (z.kind === 'runner' ? 2.4 : 3.4) / z.scale; if (Math.floor(z.phase / Math.PI - 0.5) !== Math.floor(p0 / Math.PI - 0.5)) sfx.zstep(pos, z.kind, z); }
     pose(z, dt);
   }
 }
@@ -917,7 +901,7 @@ function resetPlanks() { for (const b of W.barricades) { b.slots = null; for (co
 function hurt(dmg, from) {
   if (S.state !== 'round') return;
   S.hp -= dmg; S.regenT = 4.5; S.hurtFx = Math.min(1, S.hurtFx + dmg / 45);
-  sfx.hurt(); buzz('L', 0.9, 120); buzz('R', 0.9, 120);
+  sfx.hurt(); buzzSeq('L', [[0, 0.9, 80], [100, 0.4, 120]]); buzzSeq('R', [[0, 0.9, 80], [100, 0.4, 120]]);
   if (!isXR()) { desk.kickP += 0.05; desk.yaw += (Math.random() - 0.5) * 0.08; }
   if (S.hp <= 0) gameOver();
   drawWrist();
@@ -930,7 +914,7 @@ vign.renderOrder = 30; vign.frustumCulled = false; camera.add(vign);
 // ================= round akışı =================
 function startGame() {
   for (const z of [...zombies]) removeZombie(z);
-  for (const d of debris) scene.remove(d.mesh); debris.length = 0; for (const m of decals) m.visible = false; growing.length = 0; hapQ.L.length = hapQ.R.length = 0;
+  for (const d of debris) scene.remove(d.mesh); debris.length = 0; for (const m of decals) m.visible = false; gore.clear(); hapQ.L.length = hapQ.R.length = 0;
   for (const w of allW()) scene.remove(w.model.group);
   dropAllHeld(false); sup = null; repairHold.L = repairHold.R = null;
   Object.assign(pistolLv, { dmg: 0, mag: 0, rec: 0 });
@@ -1290,7 +1274,8 @@ function update(dt) {
     updateAutoReload(dt);
     if (S.state === 'round' || S.state === 'break' || S.state === 'over') { updateRound(dt); updateZombies(dt); }
     updatePlanks(dt); updateDebris(dt);
-    blood.update(dt); spray.update(dt); mist.update(dt); updatePools(dt); sparks.update(dt); dust.update(dt); smoke.update(dt);
+    gore.update(dt); sparks.update(dt); dust.update(dt); smoke.update(dt);
+    updateLasers();
     for (const t of tracers) if (t.life > 0) { t.life -= dt; if (t.life <= 0) t.m.visible = false; }
   } else if (xr) handleXRInput(dt);
   for (const u of W.updaters) u(dt);
@@ -1365,5 +1350,5 @@ syncHtml(); checkXR(); drawShop(); drawWrist();
 window.__zb = {
   S, cfg, get weapons() { return allW(); }, get pistols() { return pistols; }, get longW() { return longW; }, hand, handW, zombies, W, scene, camera, renderer, rig, ctrls, desk, held,
   startGame, nextRound, spawnZombie, fire, shopAction, menuAction, damageZombie, hurt, setHand, cycleHand, setDeskMode, autoReload, ejectMag, insertMag, rackSlide, doPump, takeFromBelt, hipReload,
-  drawMenu3d, placeMenu3d, menu3d, shop, frame, update, sim, killZombie, worldHit, blood, spray, decals, hapQ, growing, get sup() { return sup; }, set sup(v) { sup = v; }, repairPlank, tearPlank, plankCount, muzzleW, dirW, gloves, belt
+  drawMenu3d, placeMenu3d, menu3d, shop, frame, update, sim, killZombie, worldHit, updateLasers, aimRay, blood, spray, decals, hapQ, growing, gore, get sup() { return sup; }, set sup(v) { sup = v; }, repairPlank, tearPlank, plankCount, muzzleW, dirW, gloves, belt
 };

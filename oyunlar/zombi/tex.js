@@ -346,3 +346,147 @@ export function sprayTex(size = 256) {
   g.fillStyle = gr; g.beginPath(); g.arc(m * 0.35, m, m * 0.35, 0, 7); g.fill();
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
+
+// ======================= KAN ATLASLARI (Ajan 4) =======================
+// Kendi tohumlu üreteçleri: küresel rng() dizisini bozmasın (diğer dokular aynı kalsın).
+function prng(s) { return () => { s |= 0; s = s + 0x6D2B79F5 | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const sstep = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+// kalınlık tuvalinden (beyaz = kalın kan) renk + alfa + yükseklik üret
+function bloodFromThickness(th, opt = {}) {
+  const w = th.width, h = th.height, src = th.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, w, h).data;
+  const out = cv(w, h), og = out.getContext('2d'), id = og.createImageData(w, h), d = id.data;
+  const hc = cv(w, h), hg = hc.getContext('2d', { willReadFrequently: true }), hd = hg.createImageData(w, h), hh = hd.data;
+  const r = prng(opt.seed || 7);
+  const lo = opt.lo ?? 0.035, hi = opt.hi ?? 0.11;
+  for (let i = 0; i < w * h; i++) {
+    const t = src[i * 4] / 255, a = sstep(lo, hi, t), k = sstep(0.06, 0.42, t), n = (r() - 0.5) * 0.08;
+    // ince kenar: canlı koyu kırmızı; kalın orta: neredeyse siyah bordo (ıslak kan böyle görünür)
+    const R = 112 * (1 - k) + 30 * k, G = 7 * (1 - k) + 1 * k, B = 7 * (1 - k) + 3 * k;
+    d[i * 4] = Math.max(0, R * (1 + n)); d[i * 4 + 1] = G; d[i * 4 + 2] = B; d[i * 4 + 3] = a * 255;
+    const hv = Math.min(1, a * 0.45 + Math.sqrt(t) * 0.55) * 255; hh[i * 4] = hh[i * 4 + 1] = hh[i * 4 + 2] = hv; hh[i * 4 + 3] = 255;
+  }
+  og.putImageData(id, 0, 0); hg.putImageData(hd, 0, 0);
+  return { color: out, height: hc };
+}
+let _blobSpr = null; // tek bir yumuşak leke sprite'ı; her lekede yeni gradyan kurmaktan çok daha hızlı
+function thBlob(g, x, y, rx, ry, rot, a) { // yumuşak kenarlı kalınlık lekesi ('lighter' ile toplanır)
+  if (!_blobSpr) { _blobSpr = cv(64); const sg = _blobSpr.getContext('2d', { willReadFrequently: true }), gr = sg.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.55, 'rgba(255,255,255,0.75)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); sg.fillStyle = gr; sg.fillRect(0, 0, 64, 64); }
+  g.save(); g.globalAlpha = Math.min(1, a); g.translate(x, y); g.rotate(rot); g.drawImage(_blobSpr, -rx, -ry, rx * 2, ry * 2); g.restore();
+}
+// damla: yuvarlak baş + gidiş yönünde incelen kuyruk (ünlem biçimi)
+function thDrop(g, x, y, r, ang, tail, a) {
+  thBlob(g, x, y, r, r * 0.9, ang, a);
+  const n = Math.max(2, tail / (r * 0.6) | 0);
+  for (let i = 1; i <= n; i++) { const f = i / n, rr = r * (1 - f * 0.85) * 0.8; thBlob(g, x + Math.cos(ang) * tail * f, y + Math.sin(ang) * tail * f, rr * 1.4, rr, ang, a * (1 - f * 0.4)); }
+  if (tail > r * 3) thBlob(g, x + Math.cos(ang) * tail * 1.05, y + Math.sin(ang) * tail * 1.05, r * 0.35, r * 0.3, ang, a * 0.9);
+}
+export const BLOOD_TILES = { splat: [0, 1, 2, 3], spray: [4, 5, 6, 7], drop: [8, 9], smear: [10, 11], pool: [12, 13], run: [14, 15] };
+// 4x4 karo kan atlası (1024): sıçrama, yönlü püskürme (+X gidiş yönü), damla, sürtünme izi, gölcük, duvardan akan
+export function bloodAtlas(size = 1024) {
+  const T4 = size / 4, th = cv(size), g = th.getContext('2d', { willReadFrequently: true }), r = prng(4242), Rn = (a, b) => a + r() * (b - a);
+  g.fillStyle = '#000'; g.fillRect(0, 0, size, size); g.globalCompositeOperation = 'lighter';
+  const tile = (i, fn) => { const cx = (i % 4) * T4, cy = (i / 4 | 0) * T4; g.save(); g.beginPath(); g.rect(cx + 6, cy + 6, T4 - 12, T4 - 12); g.clip(); g.translate(cx, cy); fn(T4 / 2); g.restore(); };
+  // 0-3 sıçrama: düzensiz merkez, taç damlaları, ışınsal dikenler
+  for (let i = 0; i < 4; i++) tile(i, m => {
+    const R0 = m * Rn(0.22, 0.34);
+    for (let k = 0; k < 16; k++) { const a = r() * 6.28, d = Rn(0, R0 * 0.7); thBlob(g, m + Math.cos(a) * d, m + Math.sin(a) * d, R0 * Rn(0.35, 0.7), R0 * Rn(0.3, 0.6), r() * 3, 0.55); }
+    const sp = 6 + (r() * 8 | 0);
+    for (let k = 0; k < sp; k++) { const a = r() * 6.28, L = R0 * Rn(0.95, 1.8), rr = Rn(2.5, 6); thDrop(g, m + Math.cos(a) * R0 * 0.55, m + Math.sin(a) * R0 * 0.55, rr, a, L - R0 * 0.55, 0.55); }
+    for (let k = 0; k < 40; k++) { const a = r() * 6.28, d = R0 * Rn(1.1, 3.0); if (d > m * 0.92) continue; thBlob(g, m + Math.cos(a) * d, m + Math.sin(a) * d, Rn(1, 3.2), Rn(1, 3), 0, 0.8); }
+  });
+  // 4-7 yönlü püskürme: sol taraftan sağa gider; uzaklaştıkça damlalar küçülür ve uzar
+  for (let i = 4; i < 8; i++) tile(i, m => {
+    const ox = m * 0.3, oy = m, cone = Rn(0.35, 0.6);
+    thBlob(g, ox, oy, m * 0.16, m * 0.12, 0, 0.7);
+    for (let k = 0; k < 10; k++) thBlob(g, ox + Rn(0, m * 0.35), oy + Rn(-m * 0.12, m * 0.12), Rn(5, 14), Rn(4, 10), Rn(-0.3, 0.3), 0.5);
+    for (let k = 0; k < 70; k++) {
+      const a = Rn(-cone, cone) * (r() < 0.8 ? 0.6 : 1), dd = Math.pow(r(), 0.75) * m * 1.45, rr = Math.max(1.2, 7.5 * (1 - dd / (m * 1.6)) * Rn(0.4, 1.1));
+      const x = ox + Math.cos(a) * dd, y = oy + Math.sin(a) * dd; if (x > m * 1.9 || y < 8 || y > m * 2 - 8) continue;
+      thDrop(g, x, y, rr, a, rr * Rn(1.5, 3 + dd / m * 4), 0.65);
+    }
+    for (let k = 0; k < 90; k++) { const a = Rn(-cone, cone) * 1.3, dd = r() * m * 1.5; thBlob(g, ox + Math.cos(a) * dd, oy + Math.sin(a) * dd, Rn(0.8, 2), Rn(0.8, 1.8), 0, 0.7); }
+  });
+  // 8-9 damla: biri dikey düşmüş (yuvarlak, taçlı), biri eğik (kuyruklu)
+  tile(8, m => { thBlob(g, m, m, m * 0.36, m * 0.33, 0, 0.9); for (let k = 0; k < 12; k++) { const a = r() * 6.28; thDrop(g, m + Math.cos(a) * m * 0.3, m + Math.sin(a) * m * 0.3, Rn(3, 7), a, Rn(8, 22), 0.6); } for (let k = 0; k < 14; k++) { const a = r() * 6.28, d = m * Rn(0.55, 0.9); thBlob(g, m + Math.cos(a) * d, m + Math.sin(a) * d, Rn(2, 4), Rn(2, 4), 0, 0.8); } });
+  tile(9, m => { thDrop(g, m * 0.55, m, m * 0.3, 0, m * 1.0, 0.9); for (let k = 0; k < 8; k++) { const a = Rn(-0.5, 0.5); thBlob(g, m * 0.55 + Math.cos(a) * m * Rn(0.5, 1.3), m + Math.sin(a) * m * Rn(0.3, 0.8), Rn(2, 5), Rn(2, 4), a, 0.8); } });
+  // 10-11 sürtünme: parça kayarken bırakılan, paralel çizgili iz
+  for (let i = 10; i < 12; i++) tile(i, m => {
+    const L = m * 1.6, x0 = m * 0.2; thBlob(g, x0, m, m * 0.18, m * 0.2, 0, 0.8);
+    for (let s = 0; s < 9; s++) { const y = m + Rn(-m * 0.16, m * 0.16), w = Rn(1.5, 6), l = L * Rn(0.4, 1); for (let x = 0; x < l; x += 3) { const f = x / l; thBlob(g, x0 + x, y + Math.sin(x * 0.05 + s) * 2, w * (1 - f * 0.7) + 1, w * (1 - f * 0.7) * 0.8 + 0.8, 0, 0.35 * (1 - f * 0.6)); } }
+    thBlob(g, x0 + L * 0.95, m + Rn(-6, 6), Rn(6, 10), Rn(5, 8), 0, 0.8);
+  });
+  // 12-13 gölcük: büyük, loblu, kalın ve pürüzsüz (parlak); kenarda birkaç kol
+  for (let i = 12; i < 14; i++) tile(i, m => {
+    for (let k = 0; k < 26; k++) { const a = r() * 6.28, d = Rn(0, m * 0.42), rr = m * Rn(0.2, 0.42); thBlob(g, m + Math.cos(a) * d, m + Math.sin(a) * d, rr, rr * Rn(0.7, 1), r() * 3, 0.55); }
+    for (let k = 0; k < 5; k++) { const a = r() * 6.28, d = m * Rn(0.42, 0.6), rr = m * Rn(0.12, 0.22); thBlob(g, m + Math.cos(a) * d, m + Math.sin(a) * d, rr * Rn(1, 1.6), rr, a, 0.6); }
+    for (let k = 0; k < 10; k++) { const a = r() * 6.28, d = m * Rn(0.62, 0.85); thBlob(g, m + Math.cos(a) * d, m + Math.sin(a) * d, Rn(3, 8), Rn(3, 7), 0, 0.8); }
+  });
+  // 14-15 duvar: yönlü sıçrama + aşağı akan izler (doku -Y = aşağı)
+  for (let i = 14; i < 16; i++) tile(i, m => {
+    const ox = m * 0.45, oy = m * 0.7; thBlob(g, ox, oy, m * 0.2, m * 0.15, 0, 0.75);
+    for (let k = 0; k < 40; k++) { const a = Rn(-0.5, 0.5), dd = Math.pow(r(), 0.8) * m * 1.2, rr = Math.max(1.3, 6 * (1 - dd / (m * 1.3)) * Rn(0.5, 1.1)); thDrop(g, ox + Math.cos(a) * dd, oy + Math.sin(a) * dd, rr, a, rr * Rn(1.5, 4), 0.65); }
+    for (let k = 0; k < 6; k++) { let x = ox + Rn(-m * 0.15, m * 0.6), y = oy + Rn(0, m * 0.1), w = Rn(2.5, 5), L = Rn(m * 0.4, m * 1.2); for (let s = 0; s < L; s += 2.5) { x += Rn(-0.6, 0.6); thBlob(g, x, y + s, w, w * 1.2, 0, 0.45); } thBlob(g, x, y + L + 2, w * 1.5, w * 1.8, 0, 0.8); }
+  });
+  g.globalCompositeOperation = 'source-over';
+  const { color, height } = bloodFromThickness(th, { seed: 99 });
+  // yükseklikten normal (yarım çözünürlükte, yumuşatılmış): ıslak kenar ve kabarık damlalar ışığı yakalasın
+  const hs = cv(size / 2), hsg = hs.getContext('2d', { willReadFrequently: true }); hsg.imageSmoothingQuality = 'high'; hsg.drawImage(height, 0, 0, size / 2, size / 2);
+  const map = new THREE.CanvasTexture(color); map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 4;
+  const normalMap = new THREE.CanvasTexture(normalFrom(hs, 3.5));
+  return { map, normalMap, tiles: BLOOD_TILES, grid: 4 };
+}
+
+// Beden yaraları atlası 512²: 4x2 karo, her karo 128x256 (delik üstte v=0.75, altında aşağı akan izler)
+// 0-1 tabanca girişi, 2-3 tüfek, 4-5 pompalı (yırtık krater), 6 saçma deliği, 7 büyük yırtık
+export const WOUND_TILES = { pistol: [0, 1], rifle: [2, 3], shotgun: [4, 5], pellet: [6], gore: [7] };
+export function woundAtlas(size = 512) {
+  const TW = size / 4, TH = size / 2, c = cv(size), g = c.getContext('2d'), hc = cv(size), hg = hc.getContext('2d', { willReadFrequently: true }), r = prng(777), Rn = (a, b) => a + r() * (b - a);
+  hg.fillStyle = '#000'; hg.fillRect(0, 0, size, size);
+  // düzensiz kenar: düşük frekanslı sinüs toplamı + küçük pürüz (yıldız değil)
+  const edge = (ctx, x, y, rad, rough, fill, sq = 0.92) => {
+    const ph = [r() * 6.28, r() * 6.28, r() * 6.28, r() * 6.28], am = [Rn(0.05, 0.14), Rn(0.04, 0.1), Rn(0.02, 0.07), Rn(0.02, 0.05)];
+    ctx.fillStyle = fill; ctx.beginPath();
+    for (let k = 0; k <= 48; k++) { const a = k / 48 * 6.283; let f = 1 + (am[0] * Math.sin(2 * a + ph[0]) + am[1] * Math.sin(3 * a + ph[1]) + am[2] * Math.sin(5 * a + ph[2]) + am[3] * Math.sin(7 * a + ph[3])) * rough * 2 + (r() - 0.5) * rough * 0.35; ctx.lineTo(x + Math.cos(a) * rad * f, y + Math.sin(a) * rad * f * sq); }
+    ctx.fill();
+  };
+  const soft = (ctx, x, y, rx, ry, col, a0) => { ctx.save(); ctx.translate(x, y); ctx.scale(1, ry / rx); const gr = ctx.createRadialGradient(0, 0, 0, 0, 0, rx); gr.addColorStop(0, `rgba(${col},${a0})`); gr.addColorStop(0.55, `rgba(${col},${a0 * 0.7})`); gr.addColorStop(1, `rgba(${col},0)`); ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(0, 0, rx, 0, 7); ctx.fill(); ctx.restore(); };
+  // akıntı: delikten geniş başlar, ince kollara ayrılır, sonda boncuk
+  const run = (x, y, w0, L, dark) => {
+    let w = w0;
+    for (let s = 0; s < L; s += 1.2) {
+      x += Math.sin(s * 0.09 + y) * 0.18 + Rn(-0.25, 0.25); w = Math.max(1.1, w * 0.992 + Rn(-0.05, 0.05));
+      const f = s / L; g.fillStyle = `rgba(${(72 - f * 22) * dark | 0},${3},${4},0.88)`; g.beginPath(); g.ellipse(x, y + s, w, 1.4, 0, 0, 7); g.fill();
+      hg.fillStyle = 'rgba(190,190,190,0.9)'; hg.beginPath(); hg.ellipse(x, y + s, w * 0.75, 1.2, 0, 0, 7); hg.fill();
+    }
+    g.fillStyle = `rgba(${60 * dark | 0},2,3,0.95)`; g.beginPath(); g.ellipse(x, y + L, w * 1.5, w * 1.9, 0, 0, 7); g.fill();
+    hg.fillStyle = '#fff'; hg.beginPath(); hg.ellipse(x, y + L, w * 1.2, w * 1.6, 0, 0, 7); hg.fill();
+  };
+  for (let i = 0; i < 8; i++) {
+    const kind = i < 2 ? 0 : i < 4 ? 1 : i < 6 ? 2 : i === 6 ? 3 : 4, big = kind === 2 || kind === 4;
+    const ox = (i % 4) * TW, oy = (i / 4 | 0) * TH, cx = ox + TW / 2, cy = oy + TH * 0.25;
+    for (const ctx of [g, hg]) { ctx.save(); ctx.beginPath(); ctx.rect(ox + 2, oy + 2, TW - 4, TH - 4); ctx.clip(); }
+    const hole = [8, 10, 15, 4.5, 19][kind] * Rn(0.85, 1.15), stain = [40, 46, 54, 20, 60][kind] * Rn(0.9, 1.1);
+    // 1) kana bulanmış, ıslak leke (kumaşa/deriye emilmiş): koyu bordo, aşağı doğru sarkık
+    for (let k = 0; k < 10; k++) { const a = r() * 6.28, d = Rn(0, stain * 0.4); soft(g, cx + Math.cos(a) * d, cy + Math.sin(a) * d * 0.8 + stain * 0.2, stain * Rn(0.4, 0.7), stain * Rn(0.5, 0.85), '48,2,4', 0.5); soft(hg, cx + Math.cos(a) * d, cy + Math.sin(a) * d, stain * 0.55, stain * 0.55, '60,60,60', 0.22); }
+    // 2) akıntılar: önce delik altından geniş bir film, sonra 2-4 ince kol
+    const nr = kind === 3 ? 1 : 2 + (r() * 3 | 0), sheet = hole * (big ? 1.2 : 0.9);
+    g.fillStyle = 'rgba(70,3,4,0.85)'; g.beginPath(); g.ellipse(cx, cy + hole * 1.2, sheet, hole * 1.4, 0, 0, 7); g.fill();
+    for (let k = 0; k < nr; k++) run(cx + Rn(-sheet, sheet) * 0.8, cy + hole * 1.5, Rn(1.6, 3.2) * (kind === 3 ? 0.7 : 1), Rn(TH * 0.22, TH * 0.66) * (kind === 3 ? 0.35 : 1), Rn(0.85, 1.1));
+    // 3) sıyrık/ezik halkası (kontüzyon): ince koyu kahve-kırmızı
+    soft(g, cx, cy, hole * 2.5, hole * 2.3, '58,10,14', 0.65);
+    // 4) yırtık doku: koyu kırmızıdan pembe-kırmızıya, kas lifleri, sarımsı yağ kırıntıları
+    const torn = hole * (big ? 1.85 : 1.45);
+    edge(g, cx, cy, torn, big ? 0.6 : 0.5, 'rgba(92,9,10,0.97)'); edge(hg, cx, cy, torn, 0.6, 'rgba(225,225,225,1)');
+    if (big || kind === 1) { g.save(); g.beginPath(); g.arc(cx, cy, torn, 0, 7); g.clip(); for (let k = 0; k < 14; k++) { const a = r() * 6.28; g.strokeStyle = `rgba(${Rn(120, 160) | 0},${Rn(14, 28) | 0},${Rn(16, 26) | 0},0.55)`; g.lineWidth = Rn(0.8, 1.6); g.beginPath(); g.moveTo(cx + Math.cos(a) * hole, cy + Math.sin(a) * hole); g.lineTo(cx + Math.cos(a + Rn(-0.3, 0.3)) * torn, cy + Math.sin(a + Rn(-0.3, 0.3)) * torn); g.stroke(); } g.restore(); }
+    for (let k = 0; k < (big ? 18 : 7); k++) { const a = r() * 6.28, d = torn * Rn(0.6, 1.0); g.fillStyle = r() < 0.3 ? 'rgba(150,118,80,0.7)' : `rgba(${Rn(110, 150) | 0},${Rn(12, 26) | 0},${Rn(12, 20) | 0},0.85)`; g.beginPath(); g.ellipse(cx + Math.cos(a) * d, cy + Math.sin(a) * d, Rn(0.8, 2.2), Rn(0.7, 1.6), a, 0, 7); g.fill(); }
+    // 5) delik: kenarda koyu kan halkası, içi kapkara ve çökük
+    edge(g, cx, cy, hole * 1.2, 0.4, 'rgba(52,2,4,1)');
+    edge(g, cx, cy, hole, 0.35, 'rgba(8,0,1,1)'); edge(hg, cx, cy, hole, 0.35, 'rgba(0,0,0,1)');
+    if (kind === 3) { for (let k = 0; k < 3; k++) { const x = cx + Rn(-15, 15), y = cy + Rn(-12, 14), h = Rn(2.5, 4); soft(g, x, y, h * 3.2, h * 3.2, '55,6,9', 0.55); edge(g, x, y, h * 1.4, 0.5, 'rgba(92,9,10,0.95)'); edge(g, x, y, h * 0.85, 0.3, 'rgba(8,0,1,1)'); edge(hg, x, y, h, 0.3, 'rgba(0,0,0,1)'); } }
+    for (const ctx of [g, hg]) ctx.restore();
+  }
+  const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 4;
+  const hb = cv(size / 2), hbg = hb.getContext('2d', { willReadFrequently: true }); hbg.drawImage(hc, 0, 0, size / 2, size / 2);
+  const normalMap = new THREE.CanvasTexture(normalFrom(hb, 3));
+  return { map, normalMap, tiles: WOUND_TILES, cols: 4, rows: 2 };
+}
