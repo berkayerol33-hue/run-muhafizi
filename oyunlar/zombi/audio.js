@@ -16,6 +16,9 @@ export class Sound {
     const echo = c.createDelay(1); echo.delayTime.value = 0.32; const fb = c.createGain(); fb.gain.value = 0.28; const elp = c.createBiquadFilter(); elp.type = 'lowpass'; elp.frequency.value = 1400;
     this.echoIn = c.createGain(); this.echoIn.gain.value = 0.22; this.echoIn.connect(echo); echo.connect(elp); elp.connect(fb); fb.connect(echo); elp.connect(this.master);
     this.noiseBuf = this.makeNoise(2);
+    // gerçekçi atış: her silah için önceden hesaplanmış birkaç farklı ses örneği
+    this.shotBufs = {}; for (const k of ['pistol', 'smg', 'rifle', 'shotgun']) this.shotBufs[k] = [0, 1, 2].map(() => this.shotBuffer(k));
+    this.fleshBufs = { head: [0, 1].map(() => this.fleshBuffer('head')), torso: [0, 1].map(() => this.fleshBuffer('torso')), limb: [0, 1].map(() => this.fleshBuffer('limb')) };
     this.ambience();
   }
   setOn(v) { this.on = v; if (this.master) this.master.gain.setTargetAtTime(v ? this.vol : 0, this.ctx.currentTime, 0.05); }
@@ -55,31 +58,69 @@ export class Sound {
     const g = c.createGain(); this.env(g, t, a, peak, dur); o.connect(g); g.connect(dst); o.start(t); o.stop(t + a + dur + 0.05);
   }
   // ----- silahlar -----
-  shot(kind, pos) {
-    if (!this.ctx || !this.on) return; const t = this.ctx.currentTime;
-    if (kind === 'shotgun') {
-      const o = this.out(pos, 1.0, 1.0);
-      this.nz(o, t, 0.45, 'lowpass', 2400, 300, 0.7, 1.4);
-      this.nz(o, t, 0.07, 'highpass', 2500, 0, 0.7, 1.0);
-      this.tn(o, t, 'sine', 110, 38, 0.32, 1.3);
-    } else if (kind === 'rifle') {
-      const o = this.out(pos, 0.9, 0.95);
-      this.nz(o, t, 0.06, 'highpass', 1800, 0, 0.6, 1.2);
-      this.nz(o, t, 0.28, 'lowpass', 3000, 400, 0.8, 1.0);
-      this.tn(o, t, 'sine', 140, 45, 0.2, 1.0);
-    } else if (kind === 'smg') {
-      const o = this.out(pos, 0.6, 0.8);
-      this.nz(o, t, 0.05, 'highpass', 1500, 0, 0.6, 0.9);
-      this.nz(o, t, 0.14, 'bandpass', 1600, 500, 0.8, 0.8);
-      this.tn(o, t, 'sine', 170, 60, 0.11, 0.7);
-    } else {
-      const o = this.out(pos, 0.75, 0.9);
-      this.nz(o, t, 0.05, 'highpass', 1300, 0, 0.6, 1.0);
-      this.nz(o, t, 0.18, 'bandpass', 2200, 600, 0.7, 0.9);
-      this.tn(o, t, 'sine', 160, 55, 0.14, 0.9);
+  // Atış sesi örnek örnek hesaplanır: keskin patlama (N dalgası), gaz yanması (süpürülen alçak geçiren gürültü),
+  // gövde gümbürtüsü (düşen sinüs), sürgü/mekanizma tıkırtısı ve hafif doyum. Kanallar arası küçük fark = genişlik.
+  shotBuffer(kind) {
+    const c = this.ctx, sr = c.sampleRate;
+    const P = {
+      pistol: { len: 0.55, crack: 0.9, crackMs: 1.6, body: 1.0, bodyTau: 0.05, f0: 7000, f1: 380, sweep: 0.09, boom: 0.9, bf0: 150, bf1: 48, boomTau: 0.075, mech: 0.32, mechAt: 0.028, drive: 2.2 },
+      smg: { len: 0.4, crack: 0.8, crackMs: 1.2, body: 0.9, bodyTau: 0.035, f0: 7500, f1: 500, sweep: 0.06, boom: 0.7, bf0: 170, bf1: 60, boomTau: 0.05, mech: 0.28, mechAt: 0.02, drive: 2.0 },
+      rifle: { len: 0.7, crack: 1.0, crackMs: 1.1, body: 1.0, bodyTau: 0.06, f0: 9000, f1: 420, sweep: 0.11, boom: 1.0, bf0: 135, bf1: 42, boomTau: 0.09, mech: 0.3, mechAt: 0.024, drive: 2.6 },
+      shotgun: { len: 0.95, crack: 0.9, crackMs: 2.4, body: 1.2, bodyTau: 0.11, f0: 5200, f1: 220, sweep: 0.2, boom: 1.25, bf0: 105, bf1: 34, boomTau: 0.16, mech: 0, mechAt: 0, drive: 2.8 }
+    }[kind];
+    const n = Math.floor(sr * P.len), b = c.createBuffer(2, n, sr);
+    const jit = R(0.93, 1.07);
+    for (let ch = 0; ch < 2; ch++) {
+      const d = b.getChannelData(ch);
+      let lp = 0, lp2 = 0, ph = 0, prevN = 0, hp = 0;
+      const crackN = Math.floor(sr * P.crackMs / 1000);
+      for (let i = 0; i < n; i++) {
+        const t = i / sr; const wn = Math.random() * 2 - 1;
+        let v = 0;
+        // 1) N dalgası + yüksek frekanslı çatırtı
+        if (i < crackN) { const x = i / crackN; v += P.crack * (x < 0.5 ? 1 - x * 2.6 : -0.3 * (1 - x)) * 1.1; }
+        hp = 0.6 * (hp + wn - prevN); prevN = wn;
+        v += P.crack * 0.55 * hp * Math.exp(-t / 0.004);
+        // 2) gaz yanması: kesim frekansı hızla düşen gürültü
+        const fc = P.f1 + (P.f0 - P.f1) * Math.exp(-t / (P.sweep * 0.35));
+        const a = 1 - Math.exp(-2 * Math.PI * fc / sr);
+        lp += a * (wn - lp); lp2 += a * (lp - lp2);
+        v += P.body * lp2 * 2.2 * Math.exp(-t / P.bodyTau) * (t < 0.0015 ? t / 0.0015 : 1);
+        // 3) gövde gümbürtüsü (göğüste hissedilen)
+        const bf = P.bf1 + (P.bf0 - P.bf1) * Math.exp(-t / 0.03) * jit; ph += 2 * Math.PI * bf / sr;
+        v += P.boom * Math.sin(ph) * Math.exp(-t / P.boomTau) * Math.min(1, t / 0.002);
+        // 4) mekanizma: sürgünün geri gelip kapanması
+        if (P.mech) {
+          const tm = t - P.mechAt; if (tm > 0 && tm < 0.012) v += P.mech * wn * Math.exp(-tm / 0.0025) * Math.sin(tm * 2 * Math.PI * 3800);
+          const tm2 = t - P.mechAt - 0.035; if (tm2 > 0 && tm2 < 0.01) v += P.mech * 0.8 * wn * Math.exp(-tm2 / 0.002);
+        }
+        // 5) kısa erken yansıma (yakın duvarlar) — kanala göre farklı gecikme
+        d[i] = v;
+      }
+      const dl = Math.floor(sr * (ch ? 0.019 : 0.023));
+      for (let i = n - 1; i >= dl; i--) d[i] += d[i - dl] * 0.22;
+      // doyum ve normalleme
+      let mx = 0; for (let i = 0; i < n; i++) { d[i] = Math.tanh(d[i] * P.drive); mx = Math.max(mx, Math.abs(d[i])); }
+      const k = 0.95 / (mx || 1); for (let i = 0; i < n; i++) d[i] *= k;
+      const fade = Math.floor(sr * 0.03); for (let i = 0; i < fade; i++) d[n - 1 - i] *= i / fade;
     }
-    // mekanik tık (sürgü)
-    const m = this.out(pos, 0, 0.25); this.nz(m, t + 0.03, 0.03, 'bandpass', 4200, 0, 3, 0.6);
+    return b;
+  }
+  play(buf, dst, rate = 1) { const s = this.ctx.createBufferSource(); s.buffer = buf; s.playbackRate.value = rate; s.connect(dst); s.start(); return s; }
+  shot(kind, pos, near = true) {
+    if (!this.ctx || !this.on) return; const t = this.ctx.currentTime;
+    const bufs = this.shotBufs[kind] || this.shotBufs.pistol, buf = bufs[Math.random() * bufs.length | 0];
+    const vol = kind === 'shotgun' ? 1.25 : kind === 'rifle' ? 1.15 : kind === 'smg' ? 0.9 : 1.0;
+    // yakın katman: kulağın dibinde, panner'sız (elindeki silah)
+    const dry = this.out(near ? null : pos, 0, vol);
+    this.play(buf, dry, R(0.96, 1.04));
+    // uzak katman: yankı ve açık hava dönüşü (HRTF ile namlu yönünden)
+    const wet = this.out(pos, kind === 'shotgun' ? 1.5 : 1.15, 0.35);
+    this.play(buf, wet, R(0.9, 0.97));
+    // açık havada geri gelen uzak yankı
+    const lp = this.ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 700;
+    const g = this.ctx.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(kind === 'shotgun' ? 0.5 : 0.32, t + 0.09); g.gain.exponentialRampToValueAtTime(0.0001, t + 1.4);
+    lp.connect(g); g.connect(this.master); this.nz(lp, t + 0.06, 1.2, 'lowpass', 500, 120, 0.7, 0.6, 0.05);
   }
   dry(pos) { if (!this.ctx || !this.on) return; const t = this.ctx.currentTime, o = this.out(pos, 0, 0.6); this.nz(o, t, 0.025, 'bandpass', 3500, 0, 4, 0.8); this.tn(o, t, 'square', 1800, 900, 0.02, 0.15); }
   clack(pos, pitch = 1, vol = 0.7) { // metal çarpma (şarjör takma, sürgü)
@@ -103,11 +144,37 @@ export class Sound {
     for (let i = 0; i < 3; i++) this.tn(o, t + i * R(0.05, 0.09), 'sine', f * R(0.9, 1.15), f * 0.98, 0.06, 0.4 / (i + 1));
   }
   // ----- vuruşlar -----
-  flesh(pos, head) {
-    if (!this.ctx || !this.on) return; const t = this.ctx.currentTime, o = this.out(pos, 0.05, head ? 1.0 : 0.7);
-    this.nz(o, t, head ? 0.18 : 0.1, 'bandpass', head ? 700 : 900, 250, 1.5, 1.0); this.tn(o, t, 'sine', 120, 50, 0.1, 0.8);
-    if (head) this.nz(o, t + 0.01, 0.08, 'highpass', 2500, 0, 0.8, 0.6);
+  // Ete giren mermi: ıslak "şlap", kemik çıtırtısı (kafada), alçak tok darbe
+  fleshBuffer(part) {
+    const c = this.ctx, sr = c.sampleRate, len = part === 'head' ? 0.32 : 0.22, n = Math.floor(sr * len), b = c.createBuffer(1, n, sr), d = b.getChannelData(0);
+    let lp = 0, bp1 = 0, bp2 = 0, ph = 0;
+    const thud = part === 'torso' ? 95 : part === 'head' ? 130 : 160;
+    for (let i = 0; i < n; i++) {
+      const t = i / sr, wn = Math.random() * 2 - 1;
+      // ıslak gürültü: kesimi titreyen bant geçiren
+      const fc = 600 + 900 * Math.exp(-t / 0.02) + 250 * Math.sin(t * 2 * Math.PI * 38);
+      const a = 2 * Math.sin(Math.PI * fc / sr); bp1 += a * (wn - bp1 - 0.35 * bp2); bp2 += a * bp1;
+      let v = bp2 * 1.6 * Math.exp(-t / (part === 'head' ? 0.06 : 0.045));
+      ph += 2 * Math.PI * thud * (1 - t * 1.5) / sr; v += Math.sin(ph) * Math.exp(-t / 0.05) * (part === 'torso' ? 1.0 : 0.7);
+      if (part === 'head') { // kemik çatırtısı
+        for (const k of [0.004, 0.011, 0.019, 0.03]) { const tk = t - k; if (tk > 0 && tk < 0.006) v += wn * 0.9 * Math.exp(-tk / 0.0012); }
+      }
+      // damlaların yere düşüşü
+      const td = t - 0.12; if (td > 0) { lp += 0.25 * (wn - lp); v += lp * 0.4 * Math.exp(-td / 0.03) * (Math.sin(td * 140) > 0.6 ? 1 : 0.2); }
+      d[i] = Math.tanh(v * 1.8);
+    }
+    return b;
   }
+  flesh(pos, head, part) {
+    if (!this.ctx || !this.on) return;
+    const k = head ? 'head' : part === 'torso' ? 'torso' : part ? 'limb' : 'torso';
+    const bufs = this.fleshBufs[k], o = this.out(pos, 0.05, head ? 1.25 : k === 'torso' ? 1.0 : 0.8, 2.5);
+    this.play(bufs[Math.random() * bufs.length | 0], o, R(0.9, 1.12));
+  }
+  thud(pos, big) { if (!this.ctx || !this.on) return; const t = this.ctx.currentTime, o = this.out(pos, 0.1, big ? 1.1 : 0.8, 2); this.tn(o, t, 'sine', big ? 70 : 95, 35, 0.22, 1.0); this.nz(o, t, 0.18, 'lowpass', 900, 150, 0.8, 0.9); this.nz(o, t + 0.09, 0.08, 'lowpass', 600, 0, 0.7, 0.4); }
+  // vurduğunu bildiren kısa, kuru "tık" (oyuncunun kulağına)
+  hitTick(head) { if (!this.ctx || !this.on) return; const t = this.ctx.currentTime, o = this.out(null, 0, head ? 0.32 : 0.18); this.tn(o, t, 'triangle', head ? 2400 : 1700, head ? 1800 : 1300, 0.035, 0.6); }
+  splat(pos) { if (!this.ctx || !this.on) return; const t = this.ctx.currentTime, o = this.out(pos, 0, 0.4); this.nz(o, t, 0.08, 'bandpass', 700, 300, 1.4, 0.8); }
   ricochet(pos) { if (!this.ctx || !this.on) return; const t = this.ctx.currentTime, o = this.out(pos, 0.1, 0.35); this.nz(o, t, 0.05, 'bandpass', 3000, 0, 2, 0.8); if (Math.random() < 0.3) this.tn(o, t, 'sine', R(2500, 4000), R(900, 1600), 0.25, 0.25); }
   wood(pos) { if (!this.ctx || !this.on) return; const t = this.ctx.currentTime, o = this.out(pos, 0.08, 0.6); this.nz(o, t, 0.06, 'bandpass', 900, 0, 2, 1.0); this.tn(o, t, 'triangle', 240, 140, 0.08, 0.5); }
   // ----- zombiler -----

@@ -317,3 +317,32 @@ export function muzzleTex(size = 128) {
   g.fillStyle = gr; g.beginPath(); g.arc(0, 0, m * 0.45, 0, 7); g.fill();
   return new THREE.CanvasTexture(c);
 }
+
+// Kurşun yarası (zombinin bedenine yapışır): koyu delik, kırmızı halka, aşağı süzülen kan
+export function woundTex(size = 128) {
+  const c = cv(size), g = c.getContext('2d'), m = size / 2;
+  // aşağı akan izler (doku +Y yukarı; v ekseni aşağı akar)
+  for (let i = 0; i < 4; i++) {
+    const x = m + R(-m * 0.22, m * 0.22), w = R(3, 7), l = R(m * 0.35, m * 0.95);
+    const gr = g.createLinearGradient(0, m, 0, m + l); gr.addColorStop(0, 'rgba(95,6,6,0.95)'); gr.addColorStop(1, 'rgba(70,4,4,0)');
+    g.fillStyle = gr; g.beginPath(); g.moveTo(x - w / 2, m); g.lineTo(x + w / 2, m); g.lineTo(x + w * 0.2, m + l); g.lineTo(x - w * 0.2, m + l); g.fill();
+    g.fillStyle = 'rgba(80,5,5,0.8)'; g.beginPath(); g.arc(x, m + l * 0.85, w * 0.55, 0, 7); g.fill();
+  }
+  const gr = g.createRadialGradient(m, m, 0, m, m, m * 0.45);
+  gr.addColorStop(0, 'rgba(8,0,0,1)'); gr.addColorStop(0.22, 'rgba(25,2,2,1)'); gr.addColorStop(0.4, 'rgba(120,10,8,0.95)'); gr.addColorStop(0.75, 'rgba(90,6,6,0.55)'); gr.addColorStop(1, 'rgba(70,4,4,0)');
+  g.fillStyle = gr; g.beginPath(); g.arc(m, m, m * 0.45, 0, 7); g.fill();
+  for (let i = 0; i < 14; i++) { const a = rng() * 6.28, d = R(m * 0.25, m * 0.6), r = R(1.5, 4); g.fillStyle = 'rgba(100,8,6,0.85)'; g.beginPath(); g.arc(m + Math.cos(a) * d, m + Math.sin(a) * d, r, 0, 7); g.fill(); }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+// Duvara sıçrayan kan: yöne doğru uzayan damlalar
+export function sprayTex(size = 256) {
+  const c = cv(size), g = c.getContext('2d'), m = size / 2;
+  for (let i = 0; i < 60; i++) {
+    const a = R(-0.7, 0.7), d = Math.pow(rng(), 0.7) * m * 0.95, r = R(1.5, 9) * (1 - d / m * 0.6);
+    const x = m * 0.35 + Math.cos(a) * d, y = m + Math.sin(a) * d * 0.8;
+    g.fillStyle = `rgba(${R(80, 120) | 0},6,6,${R(0.65, 0.95)})`; g.beginPath(); g.ellipse(x, y, r * R(1.2, 2.6), r, a, 0, 7); g.fill();
+  }
+  const gr = g.createRadialGradient(m * 0.35, m, 0, m * 0.35, m, m * 0.35); gr.addColorStop(0, 'rgba(100,8,6,0.9)'); gr.addColorStop(1, 'rgba(90,6,6,0)');
+  g.fillStyle = gr; g.beginPath(); g.arc(m * 0.35, m, m * 0.35, 0, 7); g.fill();
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}

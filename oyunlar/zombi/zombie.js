@@ -155,7 +155,12 @@ export const HITBOX = [
   { bone: 'thighL', a: [0, 0, 0], b: [0, -0.42, 0], r: 0.09, part: 'leg', limb: 'L' },
   { bone: 'shinL', a: [0, 0, 0], b: [0, -0.44, 0.03], r: 0.075, part: 'leg', limb: 'L', fore: true },
   { bone: 'thighR', a: [0, 0, 0], b: [0, -0.42, 0], r: 0.09, part: 'leg', limb: 'R' },
-  { bone: 'shinR', a: [0, 0, 0], b: [0, -0.44, 0.03], r: 0.075, part: 'leg', limb: 'R', fore: true }
+  { bone: 'shinR', a: [0, 0, 0], b: [0, -0.44, 0.03], r: 0.075, part: 'leg', limb: 'R', fore: true },
+  // eller ve ayaklar da vurulabilir
+  { bone: 'handL', a: [0, 0, 0], b: [0, -0.13, 0.01], r: 0.05, part: 'arm', limb: 'L', fore: true, extremity: true },
+  { bone: 'handR', a: [0, 0, 0], b: [0, -0.13, 0.01], r: 0.05, part: 'arm', limb: 'R', fore: true, extremity: true },
+  { bone: 'footL', a: [0, -0.02, -0.03], b: [0, -0.04, 0.14], r: 0.055, part: 'leg', limb: 'L', fore: true, extremity: true },
+  { bone: 'footR', a: [0, -0.02, -0.03], b: [0, -0.04, 0.14], r: 0.055, part: 'leg', limb: 'R', fore: true, extremity: true }
 ];
 
 // Işın ile kapsül: en yakın nokta yaklaşımı
@@ -199,10 +204,39 @@ export function rayHit(z, ro, rd, maxT) {
     if (res.d2 < r * r) {
       // ışın üzerinde giriş noktasına geri çek
       const t = res.s * maxT - Math.sqrt(Math.max(0, r * r - res.d2));
-      if (!best || t < best.t) best = { t: Math.max(0, t), part: h.part, limb: h.limb, fore: !!h.fore, bone: h.bone, point: ro.clone().addScaledVector(rd, Math.max(0, t)) };
+      if (!best || t < best.t) best = { t: Math.max(0, t), part: h.part, limb: h.limb, fore: !!h.fore, extremity: !!h.extremity, bone: h.bone, point: ro.clone().addScaledVector(rd, Math.max(0, t)) };
     }
   }
   return best;
+}
+
+// ---------- Vuruş tepkisi ----------
+// Mermi, vurduğu kemiğe ve üstündeki zincire açısal itki verir (tork = kol × kuvvet, kemiğin kendi ekseninde).
+// Yay-sönüm ile geri gelir: kafa geriye savrulur, omuz döner, bacak geri teper.
+const _bp = new V3(), _br = new V3(), _bt = new V3(), _bq = new THREE.Quaternion();
+function spin(z, b, x, y, zz) { const h = z.hr || (z.hr = {}); const e = h[b] || (h[b] = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 }); e.vx += x; e.vy += y; e.vz += zz; const m = 16; e.vx = Math.max(-m, Math.min(m, e.vx)); e.vy = Math.max(-m, Math.min(m, e.vy)); e.vz = Math.max(-m, Math.min(m, e.vz)); }
+export function hitImpulse(z, bone, point, dir, power) {
+  let b = bone, k = 1;
+  while (b && k > 0.08) {
+    const bn = z.bones[b]; bn.getWorldPosition(_bp); bn.getWorldQuaternion(_bq).invert();
+    _br.subVectors(point, _bp); if (_br.length() < 0.06) _br.setLength(0.06);
+    _bt.crossVectors(_br, dir).multiplyScalar(power * k).applyQuaternion(_bq);
+    spin(z, b, _bt.x, _bt.y, _bt.z);
+    b = PARENT[b]; k *= b === 'hips' ? 0.25 : 0.5;
+  }
+}
+function applySprings(z, dt) {
+  const h = z.hr; if (!h) return;
+  const n = dt > 0.02 ? 2 : 1, d = dt / n;
+  for (const b in h) {
+    const e = h[b];
+    for (let i = 0; i < n; i++) {
+      e.vx += (-170 * e.x - 13 * e.vx) * d; e.vy += (-170 * e.y - 13 * e.vy) * d; e.vz += (-170 * e.z - 13 * e.vz) * d;
+      e.x += e.vx * d; e.y += e.vy * d; e.z += e.vz * d;
+    }
+    const L = 1.1; e.x = Math.max(-L, Math.min(L, e.x)); e.y = Math.max(-L, Math.min(L, e.y)); e.z = Math.max(-L, Math.min(L, e.z));
+    const r = z.bones[b].rotation; r.x += e.x; r.y += e.y; r.z += e.z;
+  }
 }
 
 // ---------- Pozlama ----------
@@ -223,16 +257,21 @@ export function pose(z, dt) {
   setR(B.chest, lean * 0.5 - fl * 0.4, -s * 0.12 * moving, 0);
   setR(B.neck, -lean * 0.4 + 0.1, v.headYaw * 0.5, v.headTilt * 0.5);
   setR(B.head, -lean * 0.3 + Math.sin(z.t * 1.7) * 0.06 - fl * 0.5, v.headYaw * 0.5 + Math.sin(z.t * 0.9) * 0.15, v.headTilt + Math.sin(z.t * 1.3) * 0.08);
-  // bacaklar (sol bacak hafif aksak)
-  const lim = v.limp;
-  setR(B.thighL, -s * amp * (1 - lim), 0, 0.05); setR(B.shinL, Math.max(0, s) * amp * 1.4 * (1 - lim) + 0.08, 0, 0); setR(B.footL, -Math.max(0, s) * amp * 0.4, 0, 0);
-  setR(B.thighR, s * amp, 0, -0.05); setR(B.shinR, Math.max(0, -s) * amp * 1.4 + 0.08, 0, 0); setR(B.footR, -Math.max(0, -s) * amp * 0.4, 0, 0);
+  // bacaklar (aksak bacak: limpSide; vurulan bacak sonradan topallar)
+  const lim = Math.min(0.85, v.limp), lL = z.limpSide === 'R' ? 0 : lim, lR = z.limpSide === 'R' ? lim : 0;
+  setR(B.thighL, -s * amp * (1 - lL), 0, 0.05); setR(B.shinL, Math.max(0, s) * amp * 1.4 * (1 - lL) + 0.08, 0, 0); setR(B.footL, -Math.max(0, s) * amp * 0.4, 0, 0);
+  setR(B.thighR, s * amp * (1 - lR), 0, -0.05); setR(B.shinR, Math.max(0, -s) * amp * 1.4 * (1 - lR) + 0.08, 0, 0); setR(B.footR, -Math.max(0, -s) * amp * 0.4, 0, 0);
+  if (lim > 0.2 && moving) { // topallarken kalça yana yatar, gövde sarsılır
+    const side = z.limpSide === 'R' ? -1 : 1, st = Math.max(0, side * s);
+    B.hips.position.y -= st * lim * 0.07; B.hips.rotation.z += side * st * lim * 0.18; B.spine.rotation.z -= side * st * lim * 0.12;
+  }
   // kollar
   let aL = armUp + s * 0.15 * moving + Math.sin(z.t * 2.1) * 0.08, aR = armUp - s * 0.15 * moving + Math.sin(z.t * 2.3 + 1) * 0.08;
   let eL = -0.35, eR = -0.35;
   if (z.kind === 'runner') { aL = -0.9 + s * 0.9 * moving; aR = -0.9 - s * 0.9 * moving; eL = -1.2; eR = -1.2; }
   if (z.kind === 'brute') { aL = -0.3 + s * 0.3 * moving; aR = -0.3 - s * 0.3 * moving; eL = -0.5; eR = -0.5; }
-  if (v.oneArm) { aR = -0.2 + s * 0.2 * moving; eR = -0.1; } // sarkık kol
+  if (v.oneArm || (z.deadArm && z.deadArm.R)) { aR = -0.2 + s * 0.2 * moving; eR = -0.1; } // sarkık kol
+  if (z.deadArm && z.deadArm.L) { aL = -0.15 - s * 0.2 * moving; eL = -0.1; }
   if (z.state === 'tear') { // tahtayı sökme
     const k = Math.sin(z.t * 7); aL = -1.5 + k * 0.45; aR = -1.5 - k * 0.45; eL = -0.6 - Math.max(0, k) * 0.8; eR = -0.6 - Math.max(0, -k) * 0.8; lean = 0.3;
     setR(B.spine, 0.25 + k * 0.05, k * 0.15, 0);
@@ -261,5 +300,31 @@ export function pose(z, dt) {
     setR(B.spine, 0.2 * e * z.fallDir, 0, 0); setR(B.neck, 0.3 * e, 0, 0.3); setR(B.head, 0, 0.6 * e, 0.4 * e);
     setR(B.uArmL, lerp(aL, -0.6 - 2.0 * (z.fallDir < 0 ? 1 : 0), e), 0, 0.5 * e); setR(B.uArmR, lerp(aR, -0.3 - 2.0 * (z.fallDir < 0 ? 1 : 0), e), 0, -0.7 * e);
     setR(B.thighL, -0.3 * e, 0, 0.1); setR(B.thighR, 0.2 * e, 0, -0.15); setR(B.shinL, 0.5 * e, 0, 0); setR(B.shinR, 0.2 * e, 0, 0);
+    // kafadan vurulup çöken: önce dizler kırılır, sonra devrilir
+    if (z.deathType === 'crumple') {
+      const kb = Math.min(1, z.deadT / 0.42), eb = 1 - Math.pow(1 - kb, 3);
+      B.hips.position.y = B.hips.userData.rest.y - 0.42 * eb;
+      setR(B.thighL, -1.1 * eb, 0, 0.15); setR(B.thighR, -0.9 * eb, 0, -0.15); setR(B.shinL, 1.9 * eb, 0, 0); setR(B.shinR, 1.7 * eb, 0, 0);
+      setR(B.spine, 0.45 * eb, 0, 0.1); setR(B.chest, 0.3 * eb, 0, 0); setR(B.neck, 0.6 * eb, 0, 0.3); setR(B.head, 0.3, 0.4, 0.5 * eb);
+      setR(B.uArmL, lerp(aL, -0.2, eb), 0, 0.3); setR(B.uArmR, lerp(aR, -0.1, eb), 0, -0.3); setR(B.fArmL, -0.2, 0, 0); setR(B.fArmR, -0.3, 0, 0);
+    }
   }
+  // dizüstü çökme (bacaktan sert vuruş): bir diz yerde, sonra kalkar
+  if (!z.dead && !z.crawl && z.kneel > 0) {
+    const k = Math.min(1, (z.kneelMax - z.kneel) / 0.14, z.kneel / 0.4), e = k * k * (3 - 2 * k);
+    const dn = z.kneelSide === 'R' ? 'R' : 'L', up = dn === 'R' ? 'L' : 'R';
+    B.hips.position.y = lerp(B.hips.position.y, B.hips.userData.rest.y - 0.44, e);
+    const bl = (b, x, y, zz) => { const r = B[b].rotation; r.set(lerp(r.x, x, e), lerp(r.y, y, e), lerp(r.z, zz, e)); };
+    bl('thigh' + dn, 0.15, 0, 0); bl('shin' + dn, 1.55, 0, 0); bl('foot' + dn, 0.6, 0, 0);
+    bl('thigh' + up, -1.4, 0, 0); bl('shin' + up, 1.4, 0, 0); bl('foot' + up, 0, 0, 0);
+    bl('spine', 0.35, 0, 0); bl('chest', 0.2, 0, 0);
+    bl('uArm' + dn, -0.4, 0, dn === 'L' ? 0.25 : -0.25); bl('fArm' + dn, -0.6, 0, 0);
+  }
+  // sendeleme (ağır gövde vuruşu): üst gövde geri savrulur, kollar açılır
+  if (!z.dead && z.stagger > 0) {
+    const k = Math.min(1, z.stagger / 0.2) * Math.min(1, (z.staggerMax - z.stagger) / 0.06 + 0.2);
+    B.spine.rotation.x -= 0.45 * k; B.chest.rotation.x -= 0.35 * k; B.neck.rotation.x -= 0.3 * k;
+    B.uArmL.rotation.z += 0.6 * k; B.uArmR.rotation.z -= 0.6 * k; B.uArmL.rotation.x += 0.5 * k; B.uArmR.rotation.x += 0.5 * k;
+  }
+  applySprings(z, dt);
 }
