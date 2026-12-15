@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Son Mevzi • VR Zombi</title>
-<meta name="claude:search" content="Meta Quest 3 için WebXR zombi dalga oyunu. Sisli bir gece, yol kenarındaki terk edilmiş benzin istasyonunda kum torbası mevzisini ve tahta barikatları tutarak round round gelen zombilere karşı hayatta kalınır. Puanla silah alınır ve yükseltilir, şarjör elle değiştirilir. VR dışında fare ve klavyeyle de denenebilir.">
+<meta name="claude:search" content="Meta Quest 3 için WebXR zombi dalga oyunu. Sisli bir gece, yol kenarındaki terk edilmiş benzin istasyonunda kum torbası mevzisini ve tahta barikatları tutarak round round gelen zombilere karşı hayatta kalınır. İki elde birer tabancayla oynanır, puanla uzun silah alınır ve yükseltilir, şarjör elle değiştirilir. VR dışında fare ve klavyeyle de denenebilir.">
 <style>
   :root { color-scheme: dark; }
   * { box-sizing: border-box; }
@@ -74,12 +74,12 @@
 <div id="menu">
   <div class="card">
     <h1>SON <span>MEVZİ</span></h1>
-    <p class="tag">Sisli bir gece, yol kenarında terk edilmiş bir benzin istasyonu. Kum torbalarının ve tahta barikatların arkasında round round hayatta kal. Puan topla, silah al, yükselt. Meta Quest 3 için.</p>
+    <p class="tag">Sisli bir gece, yol kenarında terk edilmiş bir benzin istasyonu. Kum torbalarının ve tahta barikatların arkasında, iki elinde birer tabancayla round round hayatta kal. Puan topla, silah al, yükselt. Meta Quest 3 için.</p>
     <div class="safety"><b>Güvenlik ve uyarı:</b> Etrafında en az 2 × 2 m boş alan olsun, sınırını (Guardian) kur, bilek kayışlarını tak. Oyunda kan ve korkutucu sahneler var. Başın dönerse dur.</div>
 
     <div class="row">
       <label><input id="optEasy" type="checkbox"> Kolay dolum (A tuşu doldurur)</label>
-      <label><input id="optLefty" type="checkbox"> Solak (silah sol elde)</label>
+      <label><input id="optLefty" type="checkbox"> Solak (fener ve dönüş sol elde)</label>
       <label><input id="optPerf" type="checkbox"> Performans modu</label>
       <label><input id="optSound" type="checkbox"> Ses</label>
     </div>
@@ -95,15 +95,15 @@
     <details>
       <summary>Nasıl oynanır?</summary>
       <p><b>Amaç:</b> Zombiler sisin içinden gelir, üç tahta barikatı söker ve içeri tırmanır. Onları barikatta durdur. Kafa vuruşu çok daha güçlü. Her vuruş 10, her ölüm 60, kafadan ölüm 100 puan. Arka taraftaki tezgâhtan silah, cephane, yelek ve yükseltme alırsın.</p>
-      <p><b>VR'da:</b> Tetik ateş eder. <b>A/X</b> şarjörü çıkarır. Öbür elle beline uzanıp <b>yan tuşa</b> bas, şarjörü al, silahın altındaki ağza götür. Sürgü geride kaldıysa <b>B/Y</b> ile bırak ya da sürgüyü öbür elle tutup geri çek. Pompalıda kovanları tek tek tak, ön kabzayı tutup geri ileri çek. Uzun silahlarda öbür elle ön kabzayı tutarsan sekme azalır. Barikatın tahtalarına öbür eli uzatıp yan tuşu basılı tut: tahta çakılır. Silah elinin yan tuşuyla belden tabancayı, omzunun arkasından uzun silahı alırsın, ya da çubuğa bas. Öbür el çubuğu yürür, silah eli çubuğu döner. Öbür elin X tuşu feneri, Y tuşu duraklatmayı açar.</p>
-      <p><b>Ekranda:</b> Tıkla, fareyle nişan al. Sol tık ateş, sağ tık nişangâh. <kbd>WASD</kbd> yürü, <kbd>R</kbd> doldur, <kbd>1</kbd>/<kbd>2</kbd> ya da <kbd>Q</kbd> silah değiştir, <kbd>F</kbd> basılı barikat onar, <kbd>T</kbd> fener, tezgâha bakıp tıkla ya da <kbd>E</kbd> satın al, <kbd>Enter</kbd> round'u hemen başlat, <kbd>Esc</kbd> duraklat (fare kilitlenmiyorsa <kbd>P</kbd>).</p>
+      <p><b>VR'da:</b> İki elinde birer tabanca var, her tetik kendi elindeki silahı ateşler. <b>A/X</b> o elin şarjörünü çıkarır. Silahı beline indirince yeni şarjör takılır, sürgü geride kaldıysa <b>B/Y</b> ile bırak. Daha gerçekçisi: tabancayı belde <b>yan tuşla</b> kılıfa koy, boş elle belden şarjör al, öbür silahın altındaki ağza götür, sonra belde yan tuşla tabancanı geri çek. Uzun silah sırtında durur: omzuna uzanıp yan tuşa bas ya da çubuğa bas. Boş elle ön kabzayı tutarsan iki elle nişan alırsın; pompalıda ön kabzayı geri ileri çek. Barikata elini uzatıp yan tuşu basılı tut: tahta çakılır. Sol çubuk yürür, sağ çubuk döner. <b>Y</b> basılı tutunca duraklar, <b>B</b> basılı tutunca fener açılır ya da kapanır.</p>
+      <p><b>Ekranda:</b> Tıkla, fareyle nişan al. Çift tabancada sol tık sağ eldekini, sağ tık sol eldekini ateşler. Uzun silahta sol tık ateş, sağ tık nişangâh. <kbd>WASD</kbd> yürü, <kbd>R</kbd> doldur, <kbd>1</kbd> çift tabanca, <kbd>2</kbd> uzun silah, <kbd>Q</kbd> değiştir, <kbd>F</kbd> basılı barikat onar, <kbd>T</kbd> fener, tezgâha bakıp tıkla ya da <kbd>E</kbd> satın al, <kbd>Enter</kbd> round'u hemen başlat, <kbd>Esc</kbd> duraklat (fare kilitlenmiyorsa <kbd>P</kbd>).</p>
       <p>Bu özgün bir oyundur. Adı, mekânı ve tasarımı bu oyuna özeldir.</p>
     </details>
     <div id="best"></div>
   </div>
 </div>
 
-<div id="deskhelp" hidden>Sol tık ateş • sağ tık nişan • WASD yürü • R doldur • 1/2 silah • F onar • E satın al • Esc duraklat</div>
+<div id="deskhelp" hidden>Sol tık: sağ tabanca • Sağ tık: sol tabanca • WASD • R doldur • 1/2 silah • F onar • E al • Esc</div>
 
 <script type="module" src="./game.js"></script>
 </body>

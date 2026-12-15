@@ -64,14 +64,22 @@ const S = {
   state: 'menu', paused: false, round: 0, points: 0, kills: 0, heads: 0, shots: 0, hits: 0,
   hp: 100, maxHp: 100, regenT: 0, breakT: 0, toSpawn: 0, spawnT: 0, roundKinds: [], repairs: 0, time: 0, overT: 0, hurtFx: 0, vest: false
 };
-let weapons = [], cur = 0; // weapons[0] tabanca, weapons[1] uzun silah
+// Çift tabanca: her elde ayrı bir Kurt-9 (yükseltmeleri ortak). Uzun silah sırtta durur, bir ele alınır.
+const pistolLv = { dmg: 0, mag: 0, rec: 0 };
+let pistols = { L: null, R: null }, longW = null;
+const hand = { L: { item: 'pistol' }, R: { item: 'pistol' } }; // 'pistol' | 'long' | null (boş el)
+const SIDES = ['L', 'R'], otherSide = s => s === 'L' ? 'R' : 'L';
+const handW = s => hand[s].item === 'pistol' ? pistols[s] : hand[s].item === 'long' ? longW : null;
+const allW = () => [pistols.L, pistols.R, longW].filter(Boolean);
+let shopSel = 'pistol';
 const zombies = [];
 
-function makeWeapon(id) {
+function makeWeapon(id, side = null, lv = null) {
   const spec = GUNS[id], model = buildGun(id, GM);
   model.group.visible = false; scene.add(model.group);
-  const w = { id, spec, model, lv: { dmg: 0, mag: 0, rec: 0 }, mag: spec.mag, magIn: true, chamber: true, reserve: spec.reserve, needsPump: false, lastShot: -1,
-    rk: { p: 0, y: 0, b: 0, vp: 0, vy: 0, vb: 0 }, slideBack: 0, pumpOff: 0, counter: null };
+  const w = { id, side, spec, model, lv: lv || { dmg: 0, mag: 0, rec: 0 }, mag: spec.mag, magIn: true, chamber: true, reserve: spec.reserve, needsPump: false, lastShot: -1,
+    rk: { p: 0, y: 0, b: 0, vp: 0, vy: 0, vb: 0 }, slideBack: 0, pumpOff: 0, counter: null,
+    muzzle: new V3(), dir: new V3(0, 0, -1), hand: null, reloadStep: null, reloadT: 0, hipT: 0, pumpT: 0 };
   if (id === 'shotgun') w.mag = spec.mag;
   // cephane sayacı (silahın arkasında)
   const cp = new Panel(0.06, 0.03, 128, 64, { renderOrder: 3 }); cp.mesh.position.copy(model.pts.counter); cp.mesh.rotation.x = -0.35; cp.mesh.rotation.y = Math.PI * 0; model.group.add(cp.mesh);
@@ -80,7 +88,6 @@ function makeWeapon(id) {
   return w;
 }
 const cap = w => Math.round(w.spec.mag * UPG.mag.mult[w.lv.mag]);
-const curW = () => weapons[cur];
 function drawCounter(w) {
   const p = w.counter, g = p.begin(), n = w.mag + (w.chamber ? 1 : 0) - (w.id === 'shotgun' ? 0 : 0), low = n <= Math.max(2, cap(w) * 0.25);
   g.fillStyle = 'rgba(5,8,6,0.85)'; roundRect(g, 2, 2, 124, 60, 10); g.fill();
@@ -92,7 +99,7 @@ function drawCounter(w) {
 
 // ================= XR kumandaları =================
 const ctrls = [0, 1].map(i => {
-  const c = { i, ray: renderer.xr.getController(i), grip: renderer.xr.getControllerGrip(i), src: null, btn: [], laser: null, pos: new V3(), quat: new Q(), prevPos: new V3(), vel: new V3() };
+  const c = { i, ray: renderer.xr.getController(i), grip: renderer.xr.getControllerGrip(i), src: null, btn: [], holdB: -1, laser: null, pos: new V3(), quat: new Q(), prevPos: new V3(), vel: new V3() };
   rig.add(c.ray, c.grip);
   for (const o of [c.ray, c.grip]) { o.addEventListener('connected', e => { c.src = e.data; }); o.addEventListener('disconnected', () => { c.src = null; }); }
   const lg = new THREE.BufferGeometry().setFromPoints([new V3(0, 0, 0), new V3(0, 0, -1)]);
@@ -106,15 +113,20 @@ const wSide = () => cfg.lefty ? 'L' : 'R', oSide = () => cfg.lefty ? 'R' : 'L';
 function buzz(side, v, ms) { const c = handCtrl(side); if (!c || !c.src || !c.src.gamepad) return; try { const h = c.src.gamepad.hapticActuators && c.src.gamepad.hapticActuators[0]; if (h && h.pulse) h.pulse(clamp(v, 0, 1), ms); } catch (e) {} }
 const gloves = { L: buildGlove('L', gloveMat), R: buildGlove('R', gloveMat) };
 scene.add(gloves.L, gloves.R); gloves.L.visible = gloves.R.visible = false;
-const held = { kind: null, rounds: 0, mesh: null }; // öbür eldeki şarjör/kovan
-let twoHand = false, rackHold = null, pumpHold = null, repairHold = null;
+const held = { L: { kind: null, rounds: 0, mesh: null }, R: { kind: null, rounds: 0, mesh: null } }; // boş eldeki şarjör/kovan
+let sup = null; // boş elin öbür eldeki silaha desteği: { side, gunSide, kind: 'fore'|'rack', start, done, back }
+const repairHold = { L: null, R: null };
+const isSupported = w => !!(sup && sup.kind === 'fore' && handW(sup.gunSide) === w);
 
 // kemer (şarjör kesesi) ve bel kılıfı
 const belt = new THREE.Group(); scene.add(belt); belt.visible = false;
 const pouchM = new THREE.MeshStandardMaterial({ color: 0x3e4230, roughness: 0.9 });
 { const tor = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.018, 6, 24), new THREE.MeshStandardMaterial({ color: 0x24221e, roughness: 0.8 })); tor.rotation.x = Math.PI / 2; belt.add(tor); }
 for (let i = 0; i < 3; i++) { const p = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.1, 0.04), pouchM); const a = -1.0 + i * 0.32; p.position.set(Math.sin(a) * 0.18, -0.02, -Math.cos(a) * 0.18); p.rotation.y = -a; belt.add(p); }
-const holster = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.15, 0.08), new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.7 })); holster.position.set(0.2, -0.06, 0.02); belt.add(holster);
+const holsterM = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.7 });
+const holsters = {};
+for (const s of ['L', 'R']) { const h = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.15, 0.08), holsterM); h.position.set(s === 'R' ? 0.2 : -0.2, -0.06, 0.02); belt.add(h); holsters[s] = h; }
+const HOLSTER_Q = new Q().setFromAxisAngle(new V3(1, 0, 0), -Math.PI / 2);
 
 // ================= baş çerçevesi =================
 const _head = new V3(), _hf = new V3(), _hr = new V3(), _hq = new Q(), _t = new V3(), _t2 = new V3(), _t3 = new V3(), _q = new Q(), _m = new THREE.Matrix4(), _e = new THREE.Euler();
@@ -178,12 +190,15 @@ for (let i = 0; i < 12; i++) { const m = new THREE.Mesh(trGeo, trMat); m.visible
 function tracer(a, b) { if (Math.random() < 0.35) return; const t = tracers[tracerI]; tracerI = (tracerI + 1) % tracers.length; t.m.visible = true; t.life = 0.04; t.m.position.copy(a); t.m.lookAt(b); t.m.scale.z = a.distanceTo(b); }
 // namlu alevi
 const flashMat = new THREE.MeshBasicMaterial({ map: muzzleTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, side: THREE.DoubleSide });
-const flash = new THREE.Group(); const fq = new THREE.PlaneGeometry(0.16, 0.16);
-const f1 = new THREE.Mesh(fq, flashMat); const f2 = new THREE.Mesh(fq, flashMat); f2.rotation.y = Math.PI / 2; const f3 = new THREE.Mesh(fq, flashMat); f3.rotation.x = Math.PI / 2;
-f1.scale.set(0.6, 1.6, 1); f2.scale.set(0.6, 1.6, 1); f1.rotation.x = Math.PI / 2; f2.rotation.set(Math.PI / 2, 0, Math.PI / 2);
-flash.add(f1, f2, f3); flash.visible = false; scene.add(flash);
+const fq = new THREE.PlaneGeometry(0.16, 0.16);
+function makeFlash() {
+  const fl = new THREE.Group();
+  const f1 = new THREE.Mesh(fq, flashMat); const f2 = new THREE.Mesh(fq, flashMat); const f3 = new THREE.Mesh(fq, flashMat); f3.rotation.x = Math.PI / 2;
+  f1.scale.set(0.6, 1.6, 1); f2.scale.set(0.6, 1.6, 1); f1.rotation.x = Math.PI / 2; f2.rotation.set(Math.PI / 2, 0, Math.PI / 2);
+  fl.add(f1, f2, f3); fl.visible = false; scene.add(fl); return { g: fl, t: 0 };
+}
+const flashes = { L: makeFlash(), R: makeFlash() };
 const mLight = new THREE.PointLight(0xffb060, 0, 7, 1.6); scene.add(mLight);
-let flashT = 0;
 // fener (silahın altında)
 const torch = new THREE.SpotLight(0xfff2dc, 0, 28, 0.36, 0.55, 1.3); scene.add(torch, torch.target);
 let torchOn = true;
@@ -225,33 +240,37 @@ let bannerT = 0, menuMode = null, shopDirty = true;
 
 function drawShop() {
   shopDirty = false;
-  const g = shop.begin(), w = curW();
+  const g = shop.begin();
   panelBg(g, shop.cw, shop.ch, 'TEZGÂH');
   g.textAlign = 'right'; g.font = '900 44px Arial'; g.fillStyle = '#ffe2a8'; g.fillText(S.points + ' puan', shop.cw - 34, 62);
-  g.font = '500 24px Arial'; g.fillStyle = '#bfae94'; g.textAlign = 'left'; g.fillText('Lazerle seç, tetiğe bas. Uzun silah sırt yuvasına geçer.', 34, 100);
-  g.font = '800 26px Arial'; g.fillStyle = '#e6b25e'; g.fillText('SİLAHLAR', 34, 148); g.fillText('ELİNDEKİ: ' + (w ? w.spec.name.toUpperCase() : ''), 540, 148);
+  g.font = '500 24px Arial'; g.fillStyle = '#bfae94'; g.textAlign = 'left'; g.fillText('Lazerle seç, tetiğe bas. Uzun silah sırtına asılır.', 34, 100);
+  g.font = '800 26px Arial'; g.fillStyle = '#e6b25e'; g.fillText('UZUN SİLAH', 34, 148); g.fillText('YÜKSELT', 540, 148);
   let y = 166;
   for (const id of ['smg', 'shotgun', 'rifle']) {
-    const sp = GUNS[id], own = weapons[1] && weapons[1].id === id;
-    shop.button('buy_' + id, 34, y, 470, 92, `${sp.name} · ${sp.desc}`, { align: 'left', sub: own ? 'Elinde var' : `${sp.price} puan`, enabled: !own && S.points >= sp.price && S.state !== 'over' });
+    const sp = GUNS[id], own = longW && longW.id === id;
+    shop.button('buy_' + id, 34, y, 470, 92, `${sp.name} · ${sp.desc}`, { align: 'left', sub: own ? 'Sırtında var' : `${sp.price} puan`, enabled: !own && S.points >= sp.price && S.state !== 'over' });
     y += 104;
   }
-  const lw = weapons[1];
-  shop.button('ammo', 34, y, 470, 92, 'Cephane doldur', { align: 'left', sub: lw ? `${lw.spec.name} · ${lw.spec.ammoPrice} puan` : 'Önce uzun silah al', enabled: !!lw && lw.reserve < lw.spec.reserve && S.points >= lw.spec.ammoPrice });
+  shop.button('ammo', 34, y, 470, 92, 'Cephane doldur', { align: 'left', sub: longW ? `${longW.spec.name} · ${longW.spec.ammoPrice} puan` : 'Önce uzun silah al', enabled: !!longW && longW.reserve < longW.spec.reserve && S.points >= longW.spec.ammoPrice });
   y += 104;
   shop.button('vest', 34, y, 470, 80, 'Çelik yelek (+50 can)', { align: 'left', sub: S.vest ? 'Giyiyorsun' : '1500 puan', enabled: !S.vest && S.points >= 1500 });
-  // yükseltmeler
-  y = 166;
+  // yükseltme hedefi: iki tabanca birlikte ya da uzun silah
+  if (shopSel === 'long' && !longW) shopSel = 'pistol';
+  const selOn = { bg: 'rgba(80,44,14,0.95)', border: '#ffb04a' };
+  shop.button('sel_pistol', 540, 162, 218, 62, 'Kurt-9 ×2', shopSel === 'pistol' ? selOn : {});
+  shop.button('sel_long', 772, 162, 218, 62, longW ? longW.spec.name : 'Uzun silah yok', { enabled: !!longW, ...(shopSel === 'long' ? selOn : {}) });
+  const tw = shopSel === 'long' ? longW : pistols.R;
+  y = 238;
   for (const k of ['dmg', 'mag', 'rec']) {
-    const u = UPG[k], lv = w ? w.lv[k] : 0, max = u.cost.length, c = u.cost[lv];
+    const u = UPG[k], lv = tw ? tw.lv[k] : 0, max = u.cost.length, base = u.cost[lv];
+    const c = base == null ? 0 : shopSel === 'pistol' ? Math.round(base * 1.4 / 50) * 50 : base;
     const stars = '■'.repeat(lv) + '□'.repeat(max - lv);
     const label = { dmg: 'Hasar', mag: 'Şarjör kapasitesi', rec: 'Sekme kontrolü' }[k];
-    shop.button('up_' + k, 540, y, 450, 92, `${label}  ${stars}`, { align: 'left', sub: lv >= max ? 'Tam' : `${c} puan`, enabled: !!w && lv < max && S.points >= c });
-    y += 104;
+    shop.button('up_' + k, 540, y, 450, 86, `${label}  ${stars}`, { align: 'left', sub: lv >= max ? 'Tam' : `${c} puan`, enabled: !!tw && lv < max && S.points >= c });
+    y += 96;
   }
-  g.font = '500 22px Arial'; g.fillStyle = '#9c8f7c'; g.textAlign = 'left';
-  g.fillText('Tüm yükseltmeler tamamlanınca silah ', 540, y + 24); g.fillStyle = '#ff9a3c'; g.fillText('köz rengi', 912, y + 24);
-  g.fillStyle = '#9c8f7c'; g.fillText('parlar.', 540, y + 52);
+  g.font = '500 20px Arial'; g.fillStyle = '#9c8f7c'; g.textAlign = 'left';
+  g.fillText('Hepsi dolunca silah köz rengi parlar. Tabancalar birlikte yükselir.', 540, 548);
   if (S.state === 'break') shop.button('ready', 540, 590, 450, 92, 'Hazırım', { sub: `Round ${S.round + 1} · ${Math.ceil(S.breakT)} sn`, bg: 'rgba(60,24,16,0.95)', border: '#ff6a3a' });
   else if (S.state === 'round') { g.fillStyle = '#ff8a6a'; g.font = '800 30px Arial'; g.textAlign = 'center'; g.fillText(`ROUND ${S.round} · kalan ${zombiesLeft()}`, 765, 640); }
   shop.end();
@@ -294,8 +313,8 @@ function drawMenu3d(mode) {
     menu3d.button('easy', 40, 330, 440, 84, 'Kolay dolum: ' + (cfg.easy ? 'AÇIK' : 'KAPALI'), { sub: cfg.easy ? 'A tuşu her şeyi yapar' : 'Şarjörü elle tak (gerçekçi)' });
     menu3d.button('sound', 544, 330, 440, 84, 'Ses: ' + (cfg.sound ? 'AÇIK' : 'KAPALI'));
     g.font = '500 21px Arial'; g.fillStyle = '#a9997f';
-    ['Tetik: ateş · A/X: şarjörü çıkar · B/Y: sürgü bırak / pompala', 'Öbür el yan tuş: kemerden şarjör al, silahın ağzına götür', 'Öbür el ön kabzayı tutarsa iki elle nişan · Sol çubuk yürü, sağ çubuk dön', 'Silah elinde yan tuş: belde tabanca, omuzda uzun silah · Çubuğa bas: değiştir']
-      .forEach((l, i) => g.fillText(l, 40, 462 + i * 34));
+    ['İki elde birer tabanca: her tetik kendi silahını ateşler · A/X: şarjörü çıkar', 'Silahı beline indir: yeni şarjör takılır · B/Y: sürgüyü bırak / pompala', 'Belde yan tuş: tabancayı kılıfa koy, boş elle şarjör al ya da tabancayı geri çek', 'Omuzda yan tuş ya da çubuğa bas: uzun silah · boş elle ön kabzayı tut: iki elle nişan', 'Sol çubuk yürü, sağ çubuk dön · Y basılı: duraklat · B basılı: fener']
+      .forEach((l, i) => g.fillText(l, 40, 450 + i * 32));
   }
   menu3d.end();
 }
@@ -305,73 +324,96 @@ function placeMenu3d(show) {
 }
 
 // ================= oyuncu, silah pozları =================
-const gunPos = new V3(), gunQuat = new Q(), muzzleW = new V3(), dirW = new V3();
-const desk = { keys: {}, yaw: 0, pitch: 0, ads: 0, fire: false, reloadT: 0, reloadStep: null, kickP: 0, bob: 0, locked: false };
+const muzzleW = new V3(), dirW = new V3(0, 0, -1);
+const desk = { keys: {}, yaw: 0, pitch: 0, ads: 0, fire: false, fireL: false, kickP: 0, bob: 0, locked: false };
+const _gp = new V3(), _gq = new Q(), _cp = new V3(), _cq = new Q(), _rq = new Q();
 function ctrlPose(c) {
   c.ray.getWorldQuaternion(c.quat); c.grip.getWorldPosition(c.pos);
   if (c.grip.matrixWorld.elements[15] === 0 || (c.pos.x === 0 && c.pos.y === 0 && c.pos.z === 0)) c.ray.getWorldPosition(c.pos);
 }
-function updateHands(dt) {
-  const w = curW(); if (!w) return;
-  for (const ww of weapons) ww.model.group.visible = ww === w && S.state !== 'menu';
-  const rk = w.rk;
-  if (isXR()) {
-    const wc = handCtrl(wSide()), oc = handCtrl(oSide());
-    gloves.L.visible = gloves.R.visible = true; belt.visible = true;
-    if (wc) { ctrlPose(wc); }
-    if (oc) { ctrlPose(oc); }
-    if (!wc) { w.model.group.visible = false; return; }
-    gunPos.copy(wc.pos); gunQuat.copy(wc.quat);
-    // iki elle tutuş: namlu öbür ele bakar
-    if (twoHand && oc && w.spec.twoHand) {
-      _t.copy(UP).applyQuaternion(wc.quat);
-      const fo = _t2.copy(w.model.pts.fore); fo.applyQuaternion(wc.quat).add(gunPos); // tahmini ön kabza
-      const dist = oc.pos.distanceTo(gunPos);
-      if (dist > 0.12) { _m.lookAt(gunPos, oc.pos, _t); gunQuat.setFromRotationMatrix(_m); }
-    }
-    // eldiven: el sıkışma pozu
-    const gw = gloves[wSide()], go = gloves[oSide()], sW = wSide() === 'R' ? -1 : 1;
-    gw.position.copy(wc.pos); gw.quaternion.copy(gunQuat); gw.rotateZ(sW * Math.PI / 2); gw.translateY(-0.03 * sW * 0); gw.translateX(0); poseGlove(gw, 0.85, wc.src && wc.src.gamepad ? 0.3 + wc.src.gamepad.buttons[0].value * 0.7 : 0.5);
-    if (oc) {
-      if (twoHand) { _t.copy(w.model.pts.fore).applyQuaternion(gunQuat).add(gunPos); go.position.copy(_t); go.quaternion.copy(gunQuat); go.rotateZ(-sW * Math.PI / 2); poseGlove(go, 0.9); }
-      else { go.position.copy(oc.pos); go.quaternion.copy(oc.quat); go.rotateZ(-sW * Math.PI / 2); poseGlove(go, held.kind ? 0.55 : (oc.src && oc.src.gamepad ? oc.src.gamepad.buttons[1].value : 0) * 0.9); }
-      if (held.mesh) { held.mesh.position.copy(go.position); held.mesh.quaternion.copy(go.quaternion); held.mesh.rotateZ(sW * Math.PI / 2); held.mesh.translateY(0.01); }
-      // bilek göstergesi
-      wrist.mesh.visible = true; wrist.mesh.position.copy(oc.pos); wrist.mesh.quaternion.copy(oc.quat); wrist.mesh.rotateX(-1.1); wrist.mesh.rotateZ(sW * 0.4); wrist.mesh.translateY(0.02); wrist.mesh.translateZ(0.09);
-    }
-    // kemer bel hizasında, gövde yönünde
-    headFrame(); belt.position.set(_head.x, Math.max(0.6, _head.y * 0.6), _head.z); belt.rotation.y = Math.atan2(-_hf.x, -_hf.z);
-  } else {
-    gloves.L.visible = gloves.R.visible = false; belt.visible = false; wrist.mesh.visible = false;
-    camera.getWorldPosition(_t); camera.getWorldQuaternion(_q);
-    const ads = desk.ads, sy = w.id === 'pistol' ? 0.083 : w.id === 'shotgun' ? 0.083 : 0.123;
-    const bob = Math.sin(desk.bob) * 0.008 * (1 - ads);
-    const off = _t2.set(lerp(0.17, 0, ads), lerp(-0.2, -sy, ads) + bob, lerp(-0.36, -0.3, ads));
-    if (desk.reloadT > 0) { off.y -= 0.08 * Math.sin(Math.min(1, desk.reloadT) * Math.PI); }
-    gunPos.copy(off.applyQuaternion(_q).add(_t)); gunQuat.copy(_q);
-    if (desk.reloadT > 0) { _q.setFromAxisAngle(_t3.set(0, 0, 1), -0.5 * Math.sin(Math.min(1, desk.reloadT) * Math.PI)); gunQuat.multiply(_q); }
+// silahı verilen poza koy; live: sekme yayı ve hareketli parçalar çalışır
+function poseWeapon(w, pos, quat, dt, live) {
+  const rk = w.rk, G = w.model.group;
+  G.visible = true; G.position.copy(pos); G.quaternion.copy(quat);
+  if (live) {
+    rk.vp += (-rk.p * 140 - rk.vp * 18) * dt; rk.p += rk.vp * dt;
+    rk.vy += (-rk.y * 140 - rk.vy * 18) * dt; rk.y += rk.vy * dt;
+    rk.vb += (-rk.b * 260 - rk.vb * 24) * dt; rk.b += rk.vb * dt;
+    _e.set(rk.p, rk.y, 0); _rq.setFromEuler(_e); G.quaternion.multiply(_rq); G.translateZ(rk.b);
   }
-  // sekme yayı
-  const recM = UPG.rec.mult[w.lv.rec] * (twoHand ? 0.55 : (w.spec.twoHand && isXR() ? 1.5 : 1));
-  rk.vp += (-rk.p * 140 - rk.vp * 18) * dt; rk.p += rk.vp * dt;
-  rk.vy += (-rk.y * 140 - rk.vy * 18) * dt; rk.y += rk.vy * dt;
-  rk.vb += (-rk.b * 260 - rk.vb * 24) * dt; rk.b += rk.vb * dt;
-  _e.set(rk.p, rk.y, 0); _q.setFromEuler(_e); gunQuat.multiply(_q);
-  const G = w.model.group; G.position.copy(gunPos); G.quaternion.copy(gunQuat); G.translateZ(rk.b);
-  // hareketli parçalar
   const P = w.model.parts;
   if (P.slide) { const back = (!w.chamber && w.spec.reload === 'mag') ? 1 : w.slideBack; P.slide.position.z = (w.id === 'pistol' ? -0.045 : w.id === 'rifle' ? 0.075 : 0.0) + back * (w.id === 'pistol' ? 0.035 : 0.04); w.slideBack = Math.max(0, w.slideBack - dt * 18); }
   if (P.mag) P.mag.visible = w.magIn;
   if (P.pump) P.pump.position.z = -0.38 + w.pumpOff;
   G.updateMatrixWorld(true);
-  muzzleW.copy(w.model.pts.muzzle).applyMatrix4(G.matrixWorld);
-  dirW.set(0, 0, -1).applyQuaternion(G.quaternion);
-  // fener
-  torch.intensity = torchOn && S.state !== 'menu' ? 26 : 0;
-  torch.position.copy(w.model.pts.flash).applyMatrix4(G.matrixWorld); torch.target.position.copy(torch.position).addScaledVector(dirW, 5);
-  // yükseltme parıltısı
+  w.muzzle.copy(w.model.pts.muzzle).applyMatrix4(G.matrixWorld);
+  w.dir.set(0, 0, -1).applyQuaternion(G.quaternion);
   const tot = w.lv.dmg + w.lv.mag + w.lv.rec, max = 7;
   for (const gl of w.model.glow) { gl.material.emissiveIntensity = tot >= max ? 2.2 + Math.sin(S.time * 4) * 0.6 : tot * 0.12; gl.visible = tot > 0; }
+}
+const gloveRot = s => s === 'R' ? -Math.PI / 2 : Math.PI / 2;
+function updateHands(dt) {
+  const playing = S.state !== 'menu';
+  for (const w of allW()) { w.hand = null; w.model.group.visible = false; }
+  if (isXR()) {
+    gloves.L.visible = gloves.R.visible = true; belt.visible = playing;
+    headFrame(); belt.position.set(_head.x, Math.max(0.6, _head.y * 0.6), _head.z); belt.rotation.y = Math.atan2(-_hf.x, -_hf.z); belt.updateMatrixWorld(true);
+    const cs = { L: handCtrl('L'), R: handCtrl('R') };
+    for (const s of SIDES) if (cs[s]) ctrlPose(cs[s]);
+    // 1) silah tutan eller
+    for (const s of SIDES) {
+      const c = cs[s], w = handW(s), gl = gloves[s];
+      if (!c) { gl.visible = false; continue; }
+      if (!w) continue;
+      w.hand = s; _gp.copy(c.pos); _gq.copy(c.quat);
+      // iki elle tutuş: namlu destek eline bakar
+      const sc = sup && sup.kind === 'fore' && sup.gunSide === s ? cs[sup.side] : null;
+      if (sc && w.spec.twoHand && sc.pos.distanceTo(_gp) > 0.12) { _t.copy(UP).applyQuaternion(c.quat); _m.lookAt(_gp, sc.pos, _t); _gq.setFromRotationMatrix(_m); }
+      gl.position.copy(_gp); gl.quaternion.copy(_gq); gl.rotateZ(gloveRot(s));
+      poseGlove(gl, 0.85, c.src && c.src.gamepad ? 0.3 + c.src.gamepad.buttons[0].value * 0.7 : 0.5);
+      if (playing) poseWeapon(w, _gp, _gq, dt, true);
+    }
+    // 2) boş eller
+    for (const s of SIDES) {
+      const c = cs[s]; if (!c || handW(s)) continue;
+      const gl = gloves[s], h = held[s];
+      const sw = sup && sup.side === s && sup.kind === 'fore' ? handW(sup.gunSide) : null;
+      if (sw && sw.hand) { _t.copy(sw.model.pts.fore).applyMatrix4(sw.model.group.matrixWorld); gl.position.copy(_t); gl.quaternion.copy(sw.model.group.quaternion); gl.rotateZ(gloveRot(s)); poseGlove(gl, 0.9); }
+      else { gl.position.copy(c.pos); gl.quaternion.copy(c.quat); gl.rotateZ(gloveRot(s)); poseGlove(gl, h.kind ? 0.55 : (c.src && c.src.gamepad ? c.src.gamepad.buttons[1].value : 0) * 0.9); }
+      if (h.mesh) { h.mesh.position.copy(gl.position); h.mesh.quaternion.copy(gl.quaternion); h.mesh.rotateZ(-gloveRot(s)); h.mesh.translateY(0.01); }
+    }
+    // kılıftaki tabancalar belde görünür
+    if (playing) for (const s of SIDES) {
+      const p = pistols[s]; if (!p || p.hand) continue;
+      holsters[s].getWorldPosition(_cp); _cp.y += 0.075; belt.getWorldQuaternion(_cq); _cq.multiply(HOLSTER_Q);
+      poseWeapon(p, _cp, _cq, dt, false);
+    }
+    // bilek göstergesi: öbür elin bileğinde
+    const ws = oSide(), wc = cs[ws];
+    if (wc) { wrist.mesh.visible = true; wrist.mesh.position.copy(wc.pos); wrist.mesh.quaternion.copy(wc.quat); wrist.mesh.rotateX(-1.1); wrist.mesh.rotateZ(ws === 'L' ? -0.4 : 0.4); wrist.mesh.translateY(0.01); wrist.mesh.translateZ(0.125); }
+    else wrist.mesh.visible = false;
+  } else {
+    gloves.L.visible = gloves.R.visible = false; belt.visible = false; wrist.mesh.visible = false;
+    camera.getWorldPosition(_cp); camera.getWorldQuaternion(_cq);
+    const dual = !!(handW('L') && handW('R'));
+    for (const s of SIDES) {
+      const w = handW(s); if (!w || !playing) continue;
+      w.hand = s;
+      const sx = s === 'R' ? 1 : -1, ads = dual ? 0 : desk.ads, sy = w.id === 'rifle' || w.id === 'smg' ? 0.123 : 0.083;
+      const bob = Math.sin(desk.bob + (s === 'L' ? 1.6 : 0)) * 0.008 * (1 - ads);
+      const off = _t2.set(lerp(0.17 * sx, 0, ads), lerp(dual ? -0.19 : -0.2, -sy, ads) + bob, lerp(-0.36, -0.3, ads));
+      const rp = w.reloadT > 0 ? Math.sin(Math.min(1, w.reloadT) * Math.PI) : 0;
+      off.y -= 0.08 * rp;
+      _gp.copy(off.applyQuaternion(_cq).add(_cp)); _gq.copy(_cq);
+      if (dual) { _q.setFromAxisAngle(UP, sx * 0.035); _gq.multiply(_q); }
+      if (rp) { _q.setFromAxisAngle(_t3.set(0, 0, 1), -0.5 * sx * rp); _gq.multiply(_q); }
+      poseWeapon(w, _gp, _gq, dt, true);
+    }
+  }
+  // fener: baskın eldeki silahın altında
+  const tw = handW(wSide()) || handW(oSide());
+  torch.intensity = torchOn && playing && tw && tw.hand ? 26 : 0;
+  if (tw && tw.hand) { muzzleW.copy(tw.muzzle); dirW.copy(tw.dir); torch.position.copy(tw.model.pts.flash).applyMatrix4(tw.model.group.matrixWorld); torch.target.position.copy(torch.position).addScaledVector(tw.dir, 5); }
 }
 
 // ================= ateş =================
@@ -403,19 +445,19 @@ function worldHit(o, d, maxT) {
   return best;
 }
 const _ro = new V3(), _rd = new V3();
-function fire(w) {
+function fire(w, side = w.hand || wSide()) {
   const sp = w.spec;
-  if (S.state === 'menu' || S.state === 'over' || S.paused) return;
-  if (!w.chamber || (w.id === 'shotgun' && w.needsPump)) { sfx.dry(muzzleW); buzz(wSide(), 0.15, 15); return; }
+  if (!w || S.state === 'menu' || S.state === 'over' || S.paused) return;
+  if (!w.chamber || (w.id === 'shotgun' && w.needsPump)) { if (S.time - (w.dryT || -1) > 0.15) { w.dryT = S.time; sfx.dry(w.muzzle); buzz(side, 0.15, 15); } return; }
   const now = S.time; if (now - w.lastShot < 60 / sp.rpm) return; w.lastShot = now;
   // mermi sayımı
   if (w.id === 'shotgun') { w.chamber = false; w.needsPump = true; }
   else { if (w.magIn && w.mag > 0) { w.mag--; } else w.chamber = false; w.slideBack = 1; }
   drawCounter(w); S.shots++;
   // ışın kaynağı
-  if (isXR()) { _ro.copy(muzzleW); _rd.copy(dirW); } else { camera.getWorldPosition(_ro); camera.getWorldDirection(_rd); _ro.addScaledVector(_rd, 0.3); }
-  const dmgM = UPG.dmg.mult[w.lv.dmg];
-  let spread = sp.spread * DEG * (twoHand ? 0.7 : (sp.twoHand && isXR() ? 1.6 : 1)) * (!isXR() ? (desk.ads > 0.5 ? 0.5 : 1.3) : 1);
+  if (isXR()) { _ro.copy(w.muzzle); _rd.copy(w.dir); } else { camera.getWorldPosition(_ro); camera.getWorldDirection(_rd); _ro.addScaledVector(_rd, 0.3); }
+  const dmgM = UPG.dmg.mult[w.lv.dmg], braced = isSupported(w), dual = !!(handW('L') && handW('R'));
+  let spread = sp.spread * DEG * (braced ? 0.7 : (sp.twoHand && isXR() ? 1.6 : 1)) * (!isXR() ? (dual ? 1.15 : desk.ads > 0.5 ? 0.5 : 1.3) : 1);
   let anyHit = false; const hitZ = new Map();
   for (let k = 0; k < sp.pellets; k++) {
     const d = _t.copy(_rd);
@@ -437,24 +479,24 @@ function fire(w) {
       else { dust.emit(end, wh.n, 5, 1.0, 0.6, 0.6, -1.5); if (wh.mat === 'wood' || wh.mat === 'bag') sfx.wood(end); }
       if (wh.mat !== 'bag') decal(end, wh.n, sp.pellets > 1 ? 0.03 : 0.045, holeMat);
     } else end.copy(_ro).addScaledVector(d, 60);
-    if (k < 3) tracer(muzzleW, end);
+    if (k < 3) tracer(w.muzzle, end);
   }
   if (anyHit) S.hits++;
   for (const [z, e] of hitZ) damageZombie(z, e.dmg, e.hits[0], e.dir, w);
   // görsel / ses / titreşim
-  flash.visible = true; flashT = 0.045; flash.position.copy(muzzleW); flash.quaternion.copy(w.model.group.quaternion); flash.rotateZ(Math.random() * 6.28);
-  flash.scale.setScalar(sp.pellets > 1 ? 1.6 : w.id === 'rifle' ? 1.3 : 1);
-  mLight.position.copy(muzzleW); mLight.intensity = 9;
-  smoke.emit(muzzleW, dirW, 3, 0.5, 0.4, 0.9, 0.4);
-  sfx.shot(sp.shot, isXR() ? muzzleW : null);
-  buzz(wSide(), sp.hap[0], sp.hap[1]); if (twoHand) buzz(oSide(), sp.hap[0] * 0.6, sp.hap[1]);
-  const recM = UPG.rec.mult[w.lv.rec] * (twoHand ? 0.55 : (sp.twoHand && isXR() ? 1.5 : 1));
+  const fl = flashes[side] || flashes.R;
+  fl.g.visible = true; fl.t = 0.045; fl.g.position.copy(w.muzzle); fl.g.quaternion.copy(w.model.group.quaternion); fl.g.rotateZ(Math.random() * 6.28);
+  fl.g.scale.setScalar(sp.pellets > 1 ? 1.6 : w.id === 'rifle' ? 1.3 : 1);
+  mLight.position.copy(w.muzzle); mLight.intensity = 9;
+  smoke.emit(w.muzzle, w.dir, 3, 0.5, 0.4, 0.9, 0.4);
+  sfx.shot(sp.shot, isXR() ? w.muzzle : null);
+  buzz(side, sp.hap[0], sp.hap[1]); if (braced) buzz(sup.side, sp.hap[0] * 0.6, sp.hap[1]);
+  const recM = UPG.rec.mult[w.lv.rec] * (braced ? 0.55 : (sp.twoHand && isXR() ? 1.5 : 1));
   w.rk.vp += sp.recoil.pitch * 28 * recM; w.rk.vy += (Math.random() - 0.5) * sp.recoil.yaw * 40 * recM; w.rk.vb += sp.recoil.back * 30 * recM;
-  if (!isXR()) { desk.kickP += sp.recoil.pitch * 0.12 * recM * (desk.ads > 0.5 ? 0.6 : 1); }
-  // kovan fırlat (pompalıda pompalarken)
+  if (!isXR()) { desk.kickP += sp.recoil.pitch * 0.12 * recM * (dual ? 0.7 : desk.ads > 0.5 ? 0.6 : 1); }
   if (w.id !== 'shotgun') ejectCasing(w, false);
   if (w.id === 'shotgun' && (!isXR() || cfg.easy)) w.pumpT = 0.38;
-  if (!w.chamber && w.id !== 'shotgun') { sfx.clack(muzzleW, 1.4, 0.3); }
+  if (!w.chamber && w.id !== 'shotgun') { sfx.clack(w.muzzle, 1.4, 0.3); }
   shopDirty = true;
 }
 const casM = GM.brass;
@@ -466,16 +508,17 @@ function ejectCasing(w, shell) {
 }
 
 // ================= dolum mekaniği =================
+const hSide = w => w.hand || wSide();
 function ejectMag(w) {
   if (w.spec.reload !== 'mag' || !w.magIn) return;
   w.magIn = false; if (w.reserve !== Infinity) w.reserve += w.mag; w.mag = 0;
   const G = w.model.group; _t.copy(w.model.pts.magRest || w.model.pts.magwell).applyMatrix4(G.matrixWorld);
   const m = looseMag(w.id, GM); m.quaternion.copy(G.quaternion);
   spawnDebris(m, _t, new V3(0, -1, 0).applyQuaternion(G.quaternion).multiplyScalar(1.2), 5, { sound: p => sfx.clack(p, 0.6, 0.4), floor: 0.02 });
-  sfx.magOut(_t); buzz(wSide(), 0.25, 30); drawCounter(w); shopDirty = true;
+  sfx.magOut(_t); buzz(hSide(w), 0.25, 30); drawCounter(w); shopDirty = true;
 }
 function insertMag(w, rounds) {
-  w.magIn = true; w.mag = rounds; sfx.magIn(muzzleW); buzz(wSide(), 0.5, 40); buzz(oSide(), 0.5, 40); drawCounter(w);
+  w.magIn = true; w.mag = rounds; sfx.magIn(w.muzzle); buzz(hSide(w), 0.5, 40); drawCounter(w);
   if (!w.chamber && cfg.easy) rackSlide(w);
 }
 function rackSlide(w) {
@@ -484,62 +527,76 @@ function rackSlide(w) {
   else if (w.chamber) ejectCasing(w, false);
   w.chamber = false;
   if (w.magIn && w.mag > 0) { w.mag--; w.chamber = true; }
-  w.slideBack = 1; sfx.rack(muzzleW); buzz(wSide(), 0.45, 35); drawCounter(w);
+  w.slideBack = 1; sfx.rack(w.muzzle); buzz(hSide(w), 0.45, 35); drawCounter(w);
 }
-function slideRelease(w) { // B tuşu: sürgü kilitliyse bırak
-  if (w.spec.reload === 'mag') { if (!w.chamber && w.magIn && w.mag > 0) { w.mag--; w.chamber = true; w.slideBack = 1; sfx.rack(muzzleW); buzz(wSide(), 0.4, 30); drawCounter(w); } }
+function slideRelease(w) { // B/Y: sürgü kilitliyse bırak, pompalıda pompala
+  if (w.spec.reload === 'mag') { if (!w.chamber && w.magIn && w.mag > 0) { w.mag--; w.chamber = true; w.slideBack = 1; sfx.rack(w.muzzle); buzz(hSide(w), 0.4, 30); drawCounter(w); } }
   else doPump(w);
 }
 function doPump(w) {
   if (w.id !== 'shotgun') return;
-  if (w.chamber && !w.needsPump) { /* dolu fişeği at */ ejectCasing(w, true); w.chamber = false; }
+  if (w.chamber && !w.needsPump) { ejectCasing(w, true); w.chamber = false; }
   else if (w.needsPump) ejectCasing(w, true);
   w.needsPump = false; w.chamber = false;
   if (w.mag > 0) { w.mag--; w.chamber = true; }
-  sfx.pump(muzzleW, true); setTimeout(() => sfx.pump(muzzleW, false), 140); buzz(wSide(), 0.35, 30); buzz(oSide(), 0.35, 30); drawCounter(w);
+  const mp = w.muzzle.clone(); sfx.pump(mp, true); setTimeout(() => sfx.pump(mp, false), 140); buzz(hSide(w), 0.35, 30); drawCounter(w);
 }
-function insertShell(w) { if (w.mag >= cap(w)) return false; w.mag++; sfx.shellIn(muzzleW); buzz(oSide(), 0.35, 25); drawCounter(w); return true; }
-function takeFromBelt(w) {
-  if (held.kind) return;
+function insertShell(w) { if (w.mag >= cap(w)) return false; w.mag++; sfx.shellIn(w.muzzle); buzz(hSide(w), 0.35, 25); drawCounter(w); return true; }
+const needsAmmo = w => w.spec.reload === 'mag' ? !w.magIn : w.mag < cap(w);
+function takeFromBelt(w, side) {
+  const h = held[side]; if (h.kind) return;
+  if (w.reserve <= 0) { sfx.ui(false); return; }
   if (w.spec.reload === 'mag') {
-    if (w.reserve <= 0) { sfx.ui(false); return; }
     const n = Math.min(cap(w), w.reserve); if (w.reserve !== Infinity) w.reserve -= n;
-    held.kind = 'mag'; held.rounds = n; held.wid = w.id; held.mesh = looseMag(w.id, GM); scene.add(held.mesh);
+    h.kind = 'mag'; h.rounds = n; h.w = w; h.mesh = looseMag(w.id, GM); scene.add(h.mesh);
   } else {
-    if (w.reserve <= 0) { sfx.ui(false); return; }
-    w.reserve--; held.kind = 'shell'; held.rounds = 1; held.wid = w.id; held.mesh = looseMag('shell', GM); scene.add(held.mesh);
+    w.reserve--; h.kind = 'shell'; h.rounds = 1; h.w = w; h.mesh = looseMag('shell', GM); scene.add(h.mesh);
   }
-  sfx.clack(gloves[oSide()].position, 0.7, 0.35); buzz(oSide(), 0.3, 25); drawCounter(w);
+  sfx.clack(gloves[side].position, 0.7, 0.35); buzz(side, 0.3, 25); drawCounter(w);
 }
-function dropHeld(fall = true) {
-  if (!held.kind) return;
-  const w = weapons.find(x => x.id === held.wid);
-  if (w && w.reserve !== Infinity) w.reserve += held.rounds;
-  if (fall) spawnDebris(held.mesh, held.mesh.position.clone(), new V3(0, -0.5, 0), 4, { floor: 0.02 });
-  else scene.remove(held.mesh);
-  held.kind = null; held.mesh = null; held.rounds = 0; if (w) drawCounter(w);
+function dropHeld(side, fall = true) {
+  const h = held[side]; if (!h.kind) return;
+  const w = h.w;
+  if (w && w.reserve !== Infinity) w.reserve += h.rounds;
+  if (fall) spawnDebris(h.mesh, h.mesh.position.clone(), new V3(0, -0.5, 0), 4, { floor: 0.02 });
+  else scene.remove(h.mesh);
+  h.kind = null; h.mesh = null; h.rounds = 0; h.w = null; if (w) drawCounter(w);
 }
-// kolay dolum / masaüstü: zamanlı otomatik dolum
+const dropAllHeld = (fall = true) => { dropHeld('L', fall); dropHeld('R', fall); };
+// bel dolumu: şarjörü boşalmış silahı beline indir, yeni şarjör takılır (pompalıda fişek fişek)
+function hipReload(w, dt) {
+  w.hipT = Math.max(0, w.hipT - dt);
+  if (w.hipT > 0 || w.reloadStep || !needsAmmo(w) || w.reserve <= 0) return;
+  // silahın ağzı kemer hizasına (belin hemen üstüne) inmeli; nişan alırken tetiklenmez
+  _t.copy(w.model.pts.magwell).applyMatrix4(w.model.group.matrixWorld);
+  if (_t.y > belt.position.y + 0.16 || Math.hypot(_t.x - _head.x, _t.z - _head.z) > 0.55) return;
+  if (w.spec.reload === 'mag') { const n = Math.min(cap(w), w.reserve); if (w.reserve !== Infinity) w.reserve -= n; insertMag(w, n); w.hipT = 0.4; }
+  else { w.reserve--; insertShell(w); w.hipT = 0.45; }
+  shopDirty = true;
+}
+// kolay dolum / masaüstü: zamanlı otomatik dolum (her silahın kendi sayacı)
 function autoReload(w) {
-  if (desk.reloadStep) return;
+  if (!w || w.reloadStep) return;
   if (w.spec.reload === 'mag') {
-    if (w.reserve <= 0 && w.reserve !== Infinity) { sfx.dry(muzzleW); return; }
+    if (w.reserve <= 0 && w.reserve !== Infinity) { sfx.dry(w.muzzle); return; }
     if (w.magIn && w.mag >= cap(w)) return;
-    desk.reloadStep = 'mag'; desk.reloadT = 1.0; ejectMag(w);
+    w.reloadStep = 'mag'; w.reloadT = 1.0; ejectMag(w);
   } else {
     if (w.mag >= cap(w) || w.reserve <= 0) return;
-    desk.reloadStep = 'shell'; desk.reloadT = 0.55;
+    w.reloadStep = 'shell'; w.reloadT = 0.55;
   }
 }
 function updateAutoReload(dt) {
-  for (const w of weapons) if (w.pumpT > 0) { w.pumpT -= dt; if (w.pumpT <= 0) doPump(w); }
-  if (!desk.reloadStep) return; const w = curW(); desk.reloadT -= dt / (desk.reloadStep === 'mag' ? 1.6 : 0.55);
-  if (desk.reloadT <= 0) {
-    if (desk.reloadStep === 'mag') {
-      const n = Math.min(cap(w), w.reserve); if (w.reserve !== Infinity) w.reserve -= n; insertMag(w, n); if (!w.chamber) rackSlide(w); desk.reloadStep = null; desk.reloadT = 0;
+  for (const w of allW()) {
+    if (w.pumpT > 0) { w.pumpT -= dt; if (w.pumpT <= 0) doPump(w); }
+    if (!w.reloadStep) continue;
+    w.reloadT -= dt / (w.reloadStep === 'mag' ? 1.6 : 0.55);
+    if (w.reloadT > 0) continue;
+    if (w.reloadStep === 'mag') {
+      const n = Math.min(cap(w), w.reserve); if (w.reserve !== Infinity) w.reserve -= n; insertMag(w, n); if (!w.chamber) rackSlide(w); w.reloadStep = null; w.reloadT = 0;
     } else {
       if (w.reserve > 0 && w.mag < cap(w)) { w.reserve--; insertShell(w); }
-      if (w.mag < cap(w) && w.reserve > 0 && !desk.fire) desk.reloadT = 1; else { desk.reloadStep = null; desk.reloadT = 0; if (!w.chamber) doPump(w); }
+      if (w.mag < cap(w) && w.reserve > 0 && !desk.fire) w.reloadT = 1; else { w.reloadStep = null; w.reloadT = 0; if (!w.chamber) doPump(w); }
     }
     shopDirty = true;
   }
@@ -716,7 +773,7 @@ function updatePlanks(dt) {
 function repairPlank(b) {
   const p = b.planks.find(x => !x.on); if (!p) return false;
   p.on = true; p.fly = null; p.mesh.visible = true; p.mesh.position.set(0, p.rest.y, p.rest.z - 0.25); p.mesh.rotation.set(0, 0, p.rest.rz); p.snap = 1;
-  _t.copy(b.center); _t.y = p.rest.y; sfx.hammer(_t); buzz(oSide(), 0.4, 40); buzz(wSide(), 0.2, 30);
+  _t.copy(b.center); _t.y = p.rest.y; sfx.hammer(_t); buzz('L', 0.4, 40); buzz('R', 0.4, 40);
   if (S.repairs < 30) { S.points += 10; S.repairs++; } shopDirty = true; return true;
 }
 function resetPlanks() { for (const b of W.barricades) { b.slots = null; for (const p of b.planks) { p.on = true; p.fly = null; p.mesh.visible = true; p.mesh.position.set(0, p.rest.y, p.rest.z); p.mesh.rotation.set(0, 0, p.rest.rz); } } }
@@ -739,13 +796,15 @@ vign.renderOrder = 30; vign.frustumCulled = false; camera.add(vign);
 function startGame() {
   for (const z of [...zombies]) removeZombie(z);
   for (const d of debris) scene.remove(d.mesh); debris.length = 0; for (const m of decals) m.visible = false;
-  for (const w of weapons) scene.remove(w.model.group);
-  dropHeld(false); twoHand = false;
-  weapons = [makeWeapon('pistol')]; cur = 0;
+  for (const w of allW()) scene.remove(w.model.group);
+  dropAllHeld(false); sup = null; repairHold.L = repairHold.R = null;
+  Object.assign(pistolLv, { dmg: 0, mag: 0, rec: 0 });
+  pistols = { L: makeWeapon('pistol', 'L', pistolLv), R: makeWeapon('pistol', 'R', pistolLv) }; longW = null;
+  hand.L.item = hand.R.item = 'pistol'; shopSel = 'pistol';
   Object.assign(S, { state: 'break', paused: false, round: 0, points: 500, kills: 0, heads: 0, shots: 0, hits: 0, hp: 100, maxHp: 100, regenT: 0, breakT: 10, toSpawn: 0, repairs: 0, overT: 0, hurtFx: 0, vest: false });
   resetPlanks(); placeMenu3d(false);
   rig.position.set(0, 0, 0);
-  showBanner('SON MEVZİ', 'Tezgâhtan silah alabilirsin. İlk dalga geliyor.', 4, '#e8d6b0');
+  showBanner('SON MEVZİ', 'İki elinde birer tabanca. Tezgâhtan uzun silah alabilirsin.', 4, '#e8d6b0');
   shopDirty = true; drawWrist();
 }
 function nextRound() {
@@ -768,7 +827,7 @@ function endRound() {
   if (S.round > best.round) { best = { round: S.round, kills: S.kills }; store.set('sm_best', best); }
 }
 function gameOver() {
-  S.state = 'over'; S.hp = 0; S.overT = 0; sfx.gameOver(); dropHeld(); twoHand = false;
+  S.state = 'over'; S.hp = 0; S.overT = 0; sfx.gameOver(); dropAllHeld(); sup = null;
   if (S.round > best.round || (S.round === best.round && S.kills > best.kills)) { best = { round: S.round, kills: S.kills }; store.set('sm_best', best); }
   showBanner('ÖLDÜN', `Round ${S.round} · ${S.kills} zombi`, 4, '#c01810');
 }
@@ -796,19 +855,27 @@ function updateRound(dt) {
 function shopAction(id) {
   if (!id) return;
   if (id === 'ready') { if (S.state === 'break') { S.breakT = 0.01; sfx.ui(true); } return; }
+  if (id === 'sel_pistol' || id === 'sel_long') { shopSel = id.slice(4); sfx.ui(true); shopDirty = true; return; }
   const pay = c => { if (S.points < c) { sfx.ui(false); return false; } S.points -= c; return true; };
   if (id.startsWith('buy_')) {
-    const gid = id.slice(4), sp = GUNS[gid]; if (weapons[1] && weapons[1].id === gid) return;
+    const gid = id.slice(4), sp = GUNS[gid]; if (longW && longW.id === gid) return;
     if (!pay(sp.price)) return;
-    if (weapons[1]) { scene.remove(weapons[1].model.group); }
-    if (held.kind) dropHeld(false);
-    weapons[1] = makeWeapon(gid); cur = 1; twoHand = false; sfx.buy(); showBanner(sp.name, 'Elinde. Uzun silahı omzuna götürüp yan tuşla geri alırsın.', 2.6, '#e8c070');
-  } else if (id === 'ammo') { const w = weapons[1]; if (!w || !pay(w.spec.ammoPrice)) return; w.reserve = w.spec.reserve; drawCounter(w); sfx.buy(); }
+    if (longW) scene.remove(longW.model.group);
+    dropAllHeld(false); sup = null;
+    for (const s of SIDES) if (hand[s].item === 'long') hand[s].item = 'pistol';
+    longW = makeWeapon(gid);
+    if (isXR()) hand[wSide()].item = 'long'; else { hand.R.item = 'long'; hand.L.item = null; }
+    shopSel = 'long'; sfx.buy();
+    showBanner(sp.name, isXR() ? 'Elinde. Omzuna götürüp yan tuşa basarsan sırtına asarsın.' : 'Elinde. 1: çift tabanca, 2: uzun silah.', 2.6, '#e8c070');
+  } else if (id === 'ammo') { const w = longW; if (!w || !pay(w.spec.ammoPrice)) return; w.reserve = w.spec.reserve; drawCounter(w); sfx.buy(); }
   else if (id === 'vest') { if (S.vest || !pay(1500)) return; S.vest = true; S.maxHp = 150; S.hp = Math.min(150, S.hp + 50); sfx.buy(); }
   else if (id.startsWith('up_')) {
-    const k = id.slice(3), w = curW(), u = UPG[k]; if (!w || w.lv[k] >= u.cost.length) return;
-    if (!pay(u.cost[w.lv[k]])) return; w.lv[k]++; sfx.upgrade(); drawCounter(w);
-    buzz(wSide(), 0.6, 200);
+    const k = id.slice(3), u = UPG[k], targets = shopSel === 'long' ? [longW] : [pistols.L, pistols.R];
+    const w = targets[0]; if (!w || w.lv[k] >= u.cost.length) return;
+    const c = shopSel === 'pistol' ? Math.round(u.cost[w.lv[k]] * 1.4 / 50) * 50 : u.cost[w.lv[k]];
+    if (!pay(c)) return; w.lv[k]++; // tabancalar aynı yükseltme kaydını paylaşır
+    sfx.upgrade(); for (const t of targets) drawCounter(t);
+    buzz('L', 0.6, 200); buzz('R', 0.6, 200);
   }
   shopDirty = true; drawWrist();
 }
@@ -820,9 +887,26 @@ function menuAction(id) {
   else if (id === 'easy') { cfg.easy = !cfg.easy; saveCfg(); drawMenu3d(menuMode); syncHtml(); }
   else if (id === 'sound') { cfg.sound = !cfg.sound; sfx.setOn(cfg.sound); saveCfg(); drawMenu3d(menuMode); syncHtml(); }
 }
-function switchWeapon(i) {
-  if (i === cur || !weapons[i]) return; if (held.kind) dropHeld(false);
-  cur = i; twoHand = false; desk.reloadStep = null; desk.reloadT = 0; sfx.clack(muzzleW, 0.6, 0.4); buzz(wSide(), 0.3, 40); shopDirty = true;
+// elde ne var: tabanca ↔ uzun silah (uzun silah aynı anda tek elde olabilir)
+function setHand(side, item) {
+  if (item === 'long' && (!longW || hand[otherSide(side)].item === 'long')) return false;
+  if (hand[side].item === item) return false;
+  if (sup && (sup.side === side || sup.gunSide === side)) sup = null;
+  if (item) dropHeld(side, false);
+  hand[side].item = item; repairHold[side] = null;
+  sfx.clack(gloves[side].position, item ? 0.6 : 0.8, 0.4); buzz(side, 0.3, 40); shopDirty = true;
+  return true;
+}
+function cycleHand(side) {
+  const it = hand[side].item;
+  if (it === 'pistol' && longW && hand[otherSide(side)].item !== 'long') setHand(side, 'long');
+  else setHand(side, 'pistol');
+}
+function setDeskMode(m) {
+  if (m === 'long' && !longW) return;
+  for (const w of allW()) { w.reloadStep = null; w.reloadT = 0; }
+  if (m === 'long') { hand.R.item = 'long'; hand.L.item = null; } else { hand.R.item = 'pistol'; hand.L.item = 'pistol'; }
+  sfx.clack(camera.position, 0.6, 0.4); shopDirty = true;
 }
 
 // ================= VR girdi =================
@@ -836,94 +920,115 @@ function panelUnderRay(c) {
   return null;
 }
 function pressed(c, i) { const gp = c.src && c.src.gamepad; return !!(gp && gp.buttons[i] && gp.buttons[i].pressed); }
+function nearBrokenBar(pos) { let nb = null; for (const b of W.barricades) { _t3.set(b.center.x, 0.75, b.center.z); if (pos.distanceTo(_t3) < 0.85 && plankCount(b) < b.planks.length) nb = b; } return nb; }
+// yan tuş (squeeze): bağlama göre kılıf, şarjör, destek, uzun silah, barikat
+function squeezeDown(side, c) {
+  const w = handW(side), os = otherSide(side), ow = handW(os);
+  const rel = _t.copy(c.pos).sub(_head), fwd = rel.dot(_hf), hor = Math.hypot(rel.x, rel.z);
+  const low = rel.y < -0.32 && hor < 0.55, shoulder = rel.y > -0.25 && fwd < 0.05 && hor < 0.4;
+  const bar = nearBrokenBar(c.pos);
+  if (w) {
+    if (low) setHand(side, null); // silahı kılıfa / sırta koy, el boşalır
+    else if (shoulder && hand[side].item === 'pistol' && longW && hand[os].item !== 'long') setHand(side, 'long');
+    else if (shoulder && hand[side].item === 'long') setHand(side, 'pistol');
+    else if (bar) repairHold[side] = { b: bar, t: 0 };
+    return;
+  }
+  // boş el
+  if (ow && ow.hand) {
+    const G = ow.model.group;
+    const fore = _t2.copy(ow.model.pts.fore).applyMatrix4(G.matrixWorld), rack = _t3.copy(ow.model.pts.rack).applyMatrix4(G.matrixWorld);
+    if (ow.spec.reload === 'mag' && c.pos.distanceTo(rack) < 0.08) { sup = { side, gunSide: os, kind: 'rack', start: c.pos.clone(), done: false }; return; }
+    if (c.pos.distanceTo(fore) < (ow.id === 'pistol' ? 0.12 : 0.16)) { sup = { side, gunSide: os, kind: 'fore', back: false }; buzz(side, 0.25, 20); return; }
+    if (low && needsAmmo(ow) && !held[side].kind && ow.reserve > 0) { takeFromBelt(ow, side); return; }
+  }
+  if (low) setHand(side, 'pistol');
+  else if (shoulder && longW && hand[os].item !== 'long') setHand(side, 'long');
+  else if (bar) repairHold[side] = { b: bar, t: 0 };
+}
+function squeezeHold(side, c, dt) {
+  if (sup && sup.side === side) {
+    const w = handW(sup.gunSide);
+    if (!w || !w.hand) { sup = null; return; }
+    const G = w.model.group;
+    if (sup.kind === 'rack' && !sup.done) {
+      const back = _t.copy(c.pos).sub(sup.start).dot(_t2.set(0, 0, 1).applyQuaternion(G.quaternion));
+      w.slideBack = clamp(back / 0.05, 0, 1);
+      if (back > 0.045) { sup.done = true; rackSlide(w); }
+    }
+    if (sup.kind === 'fore' && w.id === 'shotgun') {
+      // pompa: destek eli silah ekseni boyunca geri-ileri
+      const fore0 = _t.copy(w.model.pts.fore); fore0.z = -0.38; fore0.applyMatrix4(G.matrixWorld);
+      const along = _t2.copy(c.pos).sub(fore0).dot(_t3.set(0, 0, 1).applyQuaternion(G.quaternion));
+      w.pumpOff = clamp(along, 0, 0.085);
+      if (along > 0.065 && !sup.back) { sup.back = true; sfx.pump(w.muzzle, true); buzz(side, 0.3, 20); if (w.chamber || w.needsPump) { ejectCasing(w, true); w.chamber = false; w.needsPump = false; } }
+      if (along < 0.02 && sup.back) { sup.back = false; sfx.pump(w.muzzle, false); buzz(side, 0.3, 20); if (!w.chamber && w.mag > 0) { w.mag--; w.chamber = true; } drawCounter(w); }
+    }
+  }
+  const rh = repairHold[side];
+  if (rh) {
+    rh.t += dt; if ((rh.t * 10 | 0) % 3 === 0) buzz(side, 0.08, 10);
+    _t.set(rh.b.center.x, 0.75, rh.b.center.z);
+    if (c.pos.distanceTo(_t) > 1.0) repairHold[side] = null;
+    else if (rh.t > 0.85) { rh.t = 0; if (!repairPlank(rh.b)) repairHold[side] = null; }
+  }
+}
+function squeezeUp(side) {
+  if (sup && sup.side === side) { const w = handW(sup.gunSide); if (w) w.pumpOff = 0; sup = null; }
+  repairHold[side] = null;
+  if (held[side].kind) dropHeld(side, true);
+}
 function handleXRInput(dt) {
-  const w = curW(); const wc = handCtrl(wSide()), oc = handCtrl(oSide());
   headFrame();
   let shopHover = null, menuHover = null;
+  const menuUp = S.state === 'menu' || S.state === 'over' || S.paused || menu3d.mesh.visible;
   for (const c of ctrls) {
     if (!c.src || !c.src.gamepad) { c.laser.visible = false; c.dot.visible = false; continue; }
     ctrlPose(c);
+    const side = c.src.handedness === 'left' ? 'L' : 'R', w = handW(side), os = otherSide(side);
     const now = c.src.gamepad.buttons.map(b => b.pressed);
     const down = i => now[i] && !c.btn[i], up = i => !now[i] && c.btn[i];
-    const isW = c === wc;
-    const ph = (c === oc || !twoHand) ? panelUnderRay(c) : null;
-    // lazer: menü her zaman; mağaza yalnızca nişanlanınca ve silah elinde değilse öbür el, ya da silah eli yakındaysa
-    const showLaser = ph && (ph.panel === menu3d || (ph.hit.distance < 3.2));
+    const supporting = sup && sup.side === side;
+    const ph = supporting ? null : panelUnderRay(c);
+    const showLaser = ph && (ph.panel === menu3d || ph.hit.distance < 3.2);
     c.laser.visible = !!showLaser; c.dot.visible = !!showLaser;
     if (showLaser) { c.laser.scale.z = ph.hit.distance; c.dot.position.copy(ph.hit.point); if (ph.panel === shop) shopHover = ph.btn ? ph.btn.id : shopHover; else menuHover = ph.btn ? ph.btn.id : menuHover; }
+    // tetik: her el kendi silahını ateşler
     if (down(0)) {
-      if (showLaser && ph.btn && ph.btn.enabled) { (ph.panel === shop ? shopAction : menuAction)(ph.btn.id); buzz(c.src.handedness === 'left' ? 'L' : 'R', 0.3, 20); }
-      else if (isW && S.state !== 'menu' && !S.paused && !menu3d.mesh.visible) { fire(w); c.autoHeld = true; }
+      if (showLaser && ph.btn && ph.btn.enabled) { (ph.panel === shop ? shopAction : menuAction)(ph.btn.id); buzz(side, 0.3, 20); }
+      else if (w && !menuUp) { fire(w, side); c.autoHeld = true; }
     }
-    if (isW && now[0] && w && w.spec.auto && !showLaser && S.state !== 'menu' && !S.paused && c.autoHeld) fire(w);
+    if (w && now[0] && w.spec.auto && !showLaser && !menuUp && c.autoHeld) fire(w, side);
     if (up(0)) c.autoHeld = false;
-    if (S.state === 'menu' || S.state === 'over' || S.paused || menu3d.mesh.visible) { c.btn = now; continue; }
-    if (isW && w) {
-      // A/X: şarjör çıkar (kolay dolumda otomatik doldur)
-      if (down(4)) { if (cfg.easy) autoReload(w); else if (w.spec.reload === 'mag') ejectMag(w); }
-      // B/Y: sürgü bırak / pompala
-      if (down(5)) slideRelease(w);
-      // çubuğa bas: silah değiştir
-      if (down(3) && weapons.length > 1) switchWeapon(cur === 0 ? 1 : 0);
-      // yan tuş: belde tabanca, omuz arkasında uzun silah
-      if (down(1)) {
-        const rel = _t.copy(c.pos).sub(_head), fwd = rel.dot(_hf), hor = Math.hypot(rel.x, rel.z);
-        if (rel.y < -0.45 && hor < 0.5 && cur !== 0) switchWeapon(0);
-        else if (rel.y > -0.25 && fwd < 0.05 && hor < 0.4 && weapons[1] && cur !== 1) switchWeapon(1);
-      }
+    // B/Y basılı tut: sağda fener, solda duraklat
+    if (down(5)) c.holdB = 0;
+    if (now[5] && c.holdB >= 0) { c.holdB += dt; if (c.holdB > 0.6) { c.holdB = -1; if (side === 'L') { if (!menuUp) { S.paused = true; drawMenu3d('pause'); placeMenu3d(true); } } else { torchOn = !torchOn; sfx.clack(c.pos, 1.6, 0.25); } } }
+    if (!now[5]) c.holdB = -1;
+    if (menuUp) { c.btn = now; continue; }
+    if (w) {
+      if (down(4)) { if (cfg.easy) autoReload(w); else ejectMag(w); } // A/X: şarjörü çıkar
+      if (down(5)) slideRelease(w); // B/Y: sürgüyü bırak / pompala
+      hipReload(w, dt);
     }
-    if (c === oc && w) {
-      const gripDown = down(1), gripUp = up(1), gripNow = now[1];
-      const G = w.model.group;
-      if (gripDown) {
-        const fore = _t.copy(w.model.pts.fore).applyMatrix4(G.matrixWorld), rack = _t2.copy(w.model.pts.rack).applyMatrix4(G.matrixWorld);
-        const rel = _t3.copy(c.pos).sub(_head), hor = Math.hypot(rel.x, rel.z);
-        let nearBar = null; for (const b of W.barricades) { _q.set(0, 0, 0, 1); const bc = new V3(b.center.x, 0.75, b.center.z); if (c.pos.distanceTo(bc) < 0.85 && plankCount(b) < b.planks.length) nearBar = b; }
-        if (w.id !== 'shotgun' && c.pos.distanceTo(rack) < 0.08 && w.spec.reload === 'mag') { rackHold = { start: c.pos.clone(), done: false }; }
-        else if (c.pos.distanceTo(fore) < (w.id === 'pistol' ? 0.12 : 0.16)) { twoHand = true; if (w.id === 'shotgun') pumpHold = { last: 0, back: false }; buzz(oSide(), 0.25, 20); }
-        else if (rel.y < -0.32 && hor < 0.5 && !held.kind) takeFromBelt(w);
-        else if (nearBar) repairHold = { b: nearBar, t: 0 };
+    if (down(3)) cycleHand(side); // çubuğa bas: tabanca ↔ uzun silah
+    if (down(1)) squeezeDown(side, c);
+    if (now[1]) squeezeHold(side, c, dt);
+    if (up(1)) squeezeUp(side);
+    // boş eldeki şarjör/kovanı öbür silahın ağzına götür
+    const h = held[side], ow = handW(os);
+    if (h.kind && h.mesh && ow && h.w === ow && ow.hand) {
+      const port = _t.copy(ow.model.pts.magwell).applyMatrix4(ow.model.group.matrixWorld);
+      if (h.mesh.position.distanceTo(port) < 0.1) {
+        let ok = false;
+        if (h.kind === 'mag' && !ow.magIn) { insertMag(ow, h.rounds); ok = true; }
+        else if (h.kind === 'shell' && ow.mag < cap(ow)) { insertShell(ow); ok = true; }
+        if (ok) { scene.remove(h.mesh); h.kind = null; h.mesh = null; h.rounds = 0; h.w = null; buzz(side, 0.4, 30); }
       }
-      if (gripNow && rackHold && !rackHold.done) {
-        const back = _t.copy(c.pos).sub(rackHold.start).dot(_t2.set(0, 0, 1).applyQuaternion(G.quaternion));
-        w.slideBack = clamp(back / 0.05, 0, 1);
-        if (back > 0.045) { rackHold.done = true; rackSlide(w); }
-      }
-      if (gripNow && pumpHold && twoHand && w.id === 'shotgun') {
-        // pompa: el silah ekseni boyunca geri-ileri
-        const fore0 = _t.copy(w.model.pts.fore); fore0.z = -0.38; fore0.applyMatrix4(G.matrixWorld);
-        const along = _t2.copy(c.pos).sub(fore0).dot(_t3.set(0, 0, 1).applyQuaternion(G.quaternion));
-        w.pumpOff = clamp(along, 0, 0.085);
-        if (along > 0.065 && !pumpHold.back) { pumpHold.back = true; sfx.pump(muzzleW, true); buzz(oSide(), 0.3, 20); if (w.chamber || w.needsPump) { ejectCasing(w, true); w.chamber = false; w.needsPump = false; w.pumpEjected = true; } }
-        if (along < 0.02 && pumpHold.back) { pumpHold.back = false; sfx.pump(muzzleW, false); buzz(oSide(), 0.3, 20); if (!w.chamber && w.mag > 0) { w.mag--; w.chamber = true; } drawCounter(w); }
-      }
-      if (gripNow && repairHold) {
-        repairHold.t += dt; if ((repairHold.t * 10 | 0) % 3 === 0) buzz(oSide(), 0.08, 10);
-        const bc = new V3(repairHold.b.center.x, 0.75, repairHold.b.center.z);
-        if (c.pos.distanceTo(bc) > 1.0) repairHold = null;
-        else if (repairHold.t > 0.85) { repairHold.t = 0; if (!repairPlank(repairHold.b)) repairHold = null; }
-      }
-      if (gripUp) {
-        if (rackHold) { rackHold = null; }
-        if (twoHand) { twoHand = false; pumpHold = null; w.pumpOff = 0; }
-        repairHold = null;
-        if (held.kind) dropHeld(true);
-      }
-      // takma: eldeki şarjör/kovan silahın ağzına yaklaşınca
-      if (held.kind && held.mesh) {
-        const port = _t.copy(w.model.pts.magwell).applyMatrix4(G.matrixWorld);
-        if (held.mesh.position.distanceTo(port) < 0.1 && held.wid === w.id) {
-          if (held.kind === 'mag' && !w.magIn) { insertMag(w, held.rounds); scene.remove(held.mesh); held.kind = null; held.mesh = null; held.rounds = 0; }
-          else if (held.kind === 'shell' && w.mag < cap(w)) { insertShell(w); scene.remove(held.mesh); held.kind = null; held.mesh = null; held.rounds = 0; }
-        }
-      }
-      // X: fener, Y: duraklat
-      if (down(4)) { torchOn = !torchOn; sfx.clack(c.pos, 1.6, 0.25); }
-      if (down(5)) { S.paused = true; drawMenu3d('pause'); placeMenu3d(true); }
     }
     c.btn = now;
   }
-  // hareket: öbür el çubuğu yürü, silah eli çubuğu dön
+  // hareket: öbür el çubuğu yürü, baskın el çubuğu dön
+  const oc = handCtrl(oSide()), wc = handCtrl(wSide());
   if (oc && oc.src.gamepad && !S.paused && S.state !== 'over') {
     const ax = oc.src.gamepad.axes, mx = ax[2] || 0, my = ax[3] || 0;
     if (Math.hypot(mx, my) > 0.2) { const sp = 1.6 * dt; rig.position.addScaledVector(_hf, -my * sp).addScaledVector(_hr, mx * sp); }
@@ -933,7 +1038,6 @@ function handleXRInput(dt) {
     if (Math.abs(tx) > 0.7 && !wc.turned) { wc.turned = true; snapTurn(tx > 0 ? -Math.PI / 6 : Math.PI / 6); }
     if (Math.abs(tx) < 0.3) wc.turned = false;
   }
-  // yakın ipucu: tezgâh/menü fareyle değil lazerle
   if (shop.hover !== shopHover) { shop.hover = shopHover; shopDirty = true; }
   if (menu3d.hover !== menuHover) { menu3d.hover = menuHover; if (menuMode) drawMenu3d(menuMode); }
 }
@@ -948,10 +1052,10 @@ function confinePlayer() {
 // ================= masaüstü girdi =================
 addEventListener('keydown', e => {
   desk.keys[e.code] = true; if (isXR()) return;
-  if (S.state === 'menu') return; const w = curW();
-  if (e.code === 'KeyR' && w) autoReload(w);
-  if (e.code === 'Digit1') switchWeapon(0); if (e.code === 'Digit2') switchWeapon(1);
-  if (e.code === 'KeyQ' && weapons.length > 1) switchWeapon(cur === 0 ? 1 : 0);
+  if (S.state === 'menu') return;
+  if (e.code === 'KeyR') for (const s of SIDES) { const w = handW(s); if (w) autoReload(w); }
+  if (e.code === 'Digit1') setDeskMode('dual'); if (e.code === 'Digit2') setDeskMode('long');
+  if (e.code === 'KeyQ') setDeskMode(hand.R.item === 'long' ? 'dual' : 'long');
   if (e.code === 'KeyT') torchOn = !torchOn;
   if (e.code === 'KeyE') { const h = deskPanelHit(); if (h && h.btn && h.btn.enabled) shopAction(h.btn.id); }
   if (e.code === 'Enter' && S.state === 'break') shopAction('ready');
@@ -962,10 +1066,17 @@ const cvs = renderer.domElement;
 cvs.addEventListener('mousedown', e => {
   if (isXR() || S.state === 'menu') return;
   if (!desk.locked && !desk.noLock) { try { const r = cvs.requestPointerLock(); if (r && r.catch) r.catch(() => { desk.noLock = true; }); } catch (er) { desk.noLock = true; } return; }
-  if (e.button === 0) { const h = deskPanelHit(); if (h && h.btn) { if (h.btn.enabled) shopAction(h.btn.id); return; } desk.fire = true; if (curW()) { if (desk.reloadStep === 'shell') { desk.reloadStep = null; desk.reloadT = 0; if (!curW().chamber) doPump(curW()); } fire(curW()); } }
-  if (e.button === 2) desk.adsHeld = true;
+  if (e.button === 0) { const h = deskPanelHit(); if (h && h.btn) { if (h.btn.enabled) shopAction(h.btn.id); return; } desk.fire = true; deskFire('R'); }
+  if (e.button === 2) { if (handW('L')) { desk.fireL = true; deskFire('L'); } else desk.adsHeld = true; }
 });
-addEventListener('mouseup', e => { if (e.button === 0) desk.fire = false; if (e.button === 2) desk.adsHeld = false; });
+addEventListener('mouseup', e => { if (e.button === 0) desk.fire = false; if (e.button === 2) { desk.adsHeld = false; desk.fireL = false; } });
+// sol tık sağ eldeki, sağ tık sol eldeki silah
+function deskFire(s) {
+  const w = handW(s); if (!w) return;
+  if (w.reloadStep === 'shell') { w.reloadStep = null; w.reloadT = 0; if (!w.chamber) doPump(w); }
+  if (w.reloadStep) return;
+  fire(w, s);
+}
 cvs.addEventListener('contextmenu', e => e.preventDefault());
 document.addEventListener('pointerlockerror', () => { desk.noLock = true; });
 addEventListener('mousemove', e => { if ((!desk.locked && !(desk.noLock && S.state !== 'menu' && !S.paused)) || isXR()) return; desk.yaw -= e.movementX * 0.0022; desk.pitch = clamp(desk.pitch - e.movementY * 0.0022, -1.35, 1.35); });
@@ -978,8 +1089,8 @@ function deskPanelHit() {
   const h = rayer.intersectObject(shop.mesh, false)[0]; if (!h) return null; return { hit: h, btn: shop.pick(h.uv) };
 }
 function updateDesktop(dt) {
-  const w = curW();
-  desk.ads = lerp(desk.ads, desk.adsHeld ? 1 : 0, Math.min(1, dt * 12));
+  const w = handW('R');
+  desk.ads = lerp(desk.ads, desk.adsHeld && !handW('L') ? 1 : 0, Math.min(1, dt * 12));
   camera.fov = lerp(75, 58, desk.ads); camera.updateProjectionMatrix();
   // sekme toparlanması
   const kick = desk.kickP; desk.kickP = lerp(desk.kickP, 0, Math.min(1, dt * 9)); desk.pitch = clamp(desk.pitch + (kick - desk.kickP) * 0 + kick * dt * 22 * 0, -1.35, 1.35);
@@ -987,7 +1098,7 @@ function updateDesktop(dt) {
   if (!S.paused && S.state !== 'over') {
     const f = (desk.keys.KeyW ? 1 : 0) - (desk.keys.KeyS ? 1 : 0), s = (desk.keys.KeyD ? 1 : 0) - (desk.keys.KeyA ? 1 : 0);
     if (f || s) { const sp = (desk.keys.ShiftLeft ? 2.6 : 1.7) * dt; rig.position.x += (-Math.sin(desk.yaw) * f + Math.cos(desk.yaw) * s) * sp; rig.position.z += (-Math.cos(desk.yaw) * f - Math.sin(desk.yaw) * s) * sp; desk.bob += dt * 9; }
-    if (desk.fire && w && w.spec.auto) fire(w);
+    if (desk.fire && w && w.spec.auto && !w.reloadStep) fire(w, 'R');
     // tamir: F basılı, barikata yakın
     if (desk.keys.KeyF) {
       headFrame(); let nb = null; for (const b of W.barricades) if (Math.hypot(_head.x - b.center.x, _head.z - b.center.z) < 1.7 && plankCount(b) < b.planks.length) nb = b;
@@ -1000,21 +1111,23 @@ function updateDesktop(dt) {
 }
 
 // ================= HTML göstergesi (masaüstü) =================
+const ammoOf = w => w.id === 'shotgun' ? w.mag + (w.chamber ? 1 : 0) : (w.magIn ? w.mag : 0) + (w.chamber ? 1 : 0);
+const lowAmmo = w => ammoOf(w) <= Math.max(2, cap(w) * 0.25);
 function updateHud() {
   const hud = $('hud'); if (isXR() || S.state === 'menu') { hud.hidden = true; return; } hud.hidden = false;
-  const w = curW(); if (!w) return;
-  const ammo = w.id === 'shotgun' ? w.mag + (w.chamber ? 1 : 0) : (w.magIn ? w.mag : 0) + (w.chamber ? 1 : 0);
+  const wl = handW('L'), wr = handW('R'), ws = [wl, wr].filter(Boolean); if (!ws.length) return;
   $('hRound').textContent = S.round || '–';
   $('hPts').textContent = S.points;
   $('hHp').style.width = (S.hp / S.maxHp * 100).toFixed(1) + '%';
   $('hHp').style.background = S.hp / S.maxHp > 0.5 ? '#6fd36a' : S.hp / S.maxHp > 0.25 ? '#f0b040' : '#ff4a3a';
-  $('hGun').textContent = w.spec.name;
-  $('hAmmo').textContent = ammo + ' / ' + (w.reserve === Infinity ? '∞' : w.reserve);
-  $('hAmmo').className = ammo <= Math.max(2, cap(w) * 0.25) ? 'low' : '';
+  const res = w => w.reserve === Infinity ? '∞' : w.reserve;
+  if (wl && wr) { $('hGun').textContent = wl.id === wr.id ? `${wr.spec.name} ×2` : `${wl.spec.name} + ${wr.spec.name}`; $('hAmmo').textContent = `${ammoOf(wl)} | ${ammoOf(wr)} / ${res(wr)}`; }
+  else { $('hGun').textContent = ws[0].spec.name; $('hAmmo').textContent = ammoOf(ws[0]) + ' / ' + res(ws[0]); }
+  $('hAmmo').className = ws.some(lowAmmo) ? 'low' : '';
   let tip = '';
-  if (desk.reloadStep) tip = 'Dolduruluyor…';
-  else if (!w.chamber && (w.id !== 'shotgun' ? (!w.magIn || w.mag === 0) : w.mag === 0)) tip = (w.reserve > 0 ? 'R: doldur' : 'Cephane bitti · tezgâhtan al ya da 1: tabanca');
-  const sh = deskPanelHit(); if (sh) tip = sh.btn ? (sh.btn.enabled ? 'Tıkla ya da E: ' + (sh.btn.id.startsWith('up_') ? 'yükselt' : sh.btn.id === 'ready' ? 'round\'u başlat' : 'satın al') : 'Yetersiz puan') : 'Tezgâh';
+  if (ws.some(w => w.reloadStep)) tip = 'Dolduruluyor…';
+  else if (ws.some(w => !w.chamber && (w.id !== 'shotgun' ? (!w.magIn || w.mag === 0) : w.mag === 0))) tip = ws.some(w => w.reserve > 0) ? 'R: doldur' : 'Cephane bitti · tezgâhtan al ya da 1: tabancalar';
+  const sh = deskPanelHit(); if (sh) tip = sh.btn ? (sh.btn.enabled ? 'Tıkla ya da E: ' + (sh.btn.id.startsWith('up_') ? 'yükselt' : sh.btn.id.startsWith('sel_') ? 'seç' : sh.btn.id === 'ready' ? 'round\'u başlat' : 'satın al') : 'Yetersiz puan') : 'Tezgâh';
   headFrame(); for (const b of W.barricades) if (Math.hypot(_head.x - b.center.x, _head.z - b.center.z) < 1.7 && plankCount(b) < b.planks.length) tip = 'F basılı tut: barikatı onar';
   if (S.state === 'break') tip = tip || `Round ${S.round + 1}: ${Math.ceil(S.breakT)} sn · Enter: hemen başlat`;
   $('hTip').textContent = tip;
@@ -1045,7 +1158,7 @@ function update(dt) {
     for (const t of tracers) if (t.life > 0) { t.life -= dt; if (t.life <= 0) t.m.visible = false; }
   } else if (xr) handleXRInput(dt);
   for (const u of W.updaters) u(dt);
-  if (flashT > 0) { flashT -= dt; if (flashT <= 0) flash.visible = false; }
+  for (const s of SIDES) { const f = flashes[s]; if (f.t > 0) { f.t -= dt; if (f.t <= 0) f.g.visible = false; } }
   mLight.intensity *= Math.exp(-dt * 60);
   // afiş
   if (bannerT > 0) { bannerT -= dt; banner.mat.opacity = Math.min(1, Math.min(bannerT, 0.5) * 2, (3.4 - bannerT) * 3); if (bannerT <= 0) banner.mesh.visible = false; }
@@ -1102,7 +1215,7 @@ $('vr').addEventListener('click', async () => {
     session.addEventListener('end', () => {
       camera.position.set(0, 1.65, 0); camera.rotation.set(0, 0, 0); rig.rotation.set(0, 0, 0);
       camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
-      S.state = 'menu'; S.paused = false; placeMenu3d(false); dropHeld(false);
+      S.state = 'menu'; S.paused = false; placeMenu3d(false); dropAllHeld(false); sup = null;
       for (const z of [...zombies]) removeZombie(z); showHtmlMenu();
     });
     $('menu').classList.add('hide'); $('deskhelp').hidden = true;
@@ -1111,10 +1224,10 @@ $('vr').addEventListener('click', async () => {
   } catch (e) { $('xrinfo').textContent = 'VR başlatılamadı: ' + (e && e.message ? e.message : e); $('xrinfo').className = 'bad'; }
 });
 // başlangıç: menünün arkasında tek bir tabanca görünsün diye hazırlık
-weapons = [makeWeapon('pistol')];
+pistols = { L: makeWeapon('pistol', 'L', pistolLv), R: makeWeapon('pistol', 'R', pistolLv) };
 syncHtml(); checkXR(); drawShop(); drawWrist();
 window.__zb = {
-  S, cfg, get weapons() { return weapons; }, get cur() { return cur; }, zombies, W, scene, camera, renderer, rig, ctrls, desk, held,
-  startGame, nextRound, spawnZombie, fire, shopAction, menuAction, damageZombie, hurt, switchWeapon, autoReload, ejectMag, insertMag, rackSlide, doPump, takeFromBelt,
-  drawMenu3d, placeMenu3d, menu3d, shop, frame, update, sim, killZombie, worldHit, get twoHand() { return twoHand; }, set twoHand(v) { twoHand = v; }, repairPlank, tearPlank, plankCount, muzzleW, dirW, gunPos
+  S, cfg, get weapons() { return allW(); }, get pistols() { return pistols; }, get longW() { return longW; }, hand, handW, zombies, W, scene, camera, renderer, rig, ctrls, desk, held,
+  startGame, nextRound, spawnZombie, fire, shopAction, menuAction, damageZombie, hurt, setHand, cycleHand, setDeskMode, autoReload, ejectMag, insertMag, rackSlide, doPump, takeFromBelt, hipReload,
+  drawMenu3d, placeMenu3d, menu3d, shop, frame, update, sim, killZombie, worldHit, get sup() { return sup; }, set sup(v) { sup = v; }, repairPlank, tearPlank, plankCount, muzzleW, dirW, gloves, belt
 };
